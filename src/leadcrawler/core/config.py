@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
-PROJECT_ROOT = Path(os.environ.get("INTERNSHIP_ROOT", "./internship-data"))
+PROJECT_ROOT = Path(os.environ.get("INTERNSHIP_ROOT", "/root/projects/internship"))
 DEFAULT_OUT_DIR = PROJECT_ROOT / "leads" / "crawl-output"
 
 
@@ -64,6 +64,9 @@ class CrawlConfig:
     use_graph: bool = True
     graph_name: str = "graph.db"
     intel_github: bool = False
+    clone_lane: bool = False             # full-clone mining lane (inside mega, not a separate script)
+    deep_lane: bool = True               # Camoufox deep walks inside mega (former deep_crawler)
+    deep_max_pages: int = 15             # per-domain page cap for the deep lane
     intel_registries: bool = False
     intel_dns: bool = False
     intel_hn: bool = False

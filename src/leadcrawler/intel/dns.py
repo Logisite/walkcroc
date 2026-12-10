@@ -2,7 +2,7 @@
 
 The gold here is the DMARC record: `rua=mailto:<mailbox>` is a public,
 machine-readable pointer to a real mailbox — at Kastle it names the CTO
-(a named mailbox in the wild). MX/SPF reveal mail infrastructure (provider intel
+(nitish@kastle.ai). MX/SPF reveal mail infrastructure (provider intel
 that corroborates company identity); verification TXT strings are
 recorded as props, never treated as contact addresses.
 """

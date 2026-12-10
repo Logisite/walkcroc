@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "walkcroc"
+name = "leadcrawler"
 version = "1.0.0"
 description = "Exhaustive, resumable email-yielding web crawler + intel graph for internship lead generation (robots-aware, multi-source, no hardcoded seeds)"
 readme = "README.md"
@@ -30,7 +30,7 @@ browser = ["camoufox>=0.4; python_version < '3.15'"]
 dev = ["pytest>=8.0"]
 
 [project.scripts]
-walkcroc = "leadcrawler.cli.console:main"
+leadcrawler = "leadcrawler.cli.console:main"
 
 [project.urls]
 Homepage = "https://github.com/example/leadcrawler"

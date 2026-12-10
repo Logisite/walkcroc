@@ -97,6 +97,27 @@ def _read_stats(out_dir: Path) -> dict:
 
 def cmd_mega(args) -> int:
     """One orchestrated crawler: httpx lane + Camoufox lane + intel + graph."""
+    # --clone-lane / --clone-orgs are consumed here, rest passes to engine.
+    mega_args = [a for a in (args.mega_args or [])]
+    clone_orgs: list[str] = []
+    clone_lane = False
+    cleaned = []
+    i = 0
+    while i < len(mega_args):
+        a = mega_args[i]
+        if a == "--clone-lane":
+            clone_lane = True
+            i += 1
+        elif a.startswith("--clone-orgs="):
+            clone_orgs += [o.strip() for o in a.split("=", 1)[1].split(",") if o.strip()]
+            i += 1
+        elif a == "--clone-orgs" and i + 1 < len(mega_args):
+            clone_orgs += [o.strip() for o in mega_args[i + 1].split(",") if o.strip()]
+            i += 2
+        else:
+            cleaned.append(a)
+            i += 1
+    args.mega_args = cleaned
     from ..core.config import load_config_from_env
     from ..engine.mega import MegaCrawler
     from .cli import apply_args, build_parser as engine_parser, collect_domains
@@ -128,6 +149,8 @@ def cmd_mega(args) -> int:
     _signal.signal(_signal.SIGTERM, _handler)
     (cfg.out_path("crawler.pid")).write_text(str(__import__("os").getpid()))
 
+    if clone_lane:
+        cfg.clone_lane = True
     mega = MegaCrawler(cfg, stop_event=stop_event)
     try:
         cycle = 0
@@ -136,10 +159,13 @@ def cmd_mega(args) -> int:
             log.info("=== mega cycle %d ===", cycle)
             domains = collect_domains(eargs, cfg)
             pending = mega.pending_domains(domains, cap=eargs.max_domains)
+            # deep lane walks this cycle's pending domains in the browser
+            deep_domains: list[str] = list(pending) if cfg.deep_lane else []
             if not pending and eargs.continuous:
                 log.info("no pending domains; sleeping")
             try:
-                stats = mega.run_cycle(pending)
+                stats = mega.run_cycle(pending, clone_orgs=clone_orgs or None,
+                                       deep_domains=deep_domains or None)
                 log.info("mega cycle %d: %s", cycle, stats)
             except Exception:  # noqa: BLE001 - a dead cycle never kills the mega loop
                 log.exception("mega cycle %d crashed; continuing", cycle)
@@ -241,10 +267,13 @@ def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     # `crawl` forwards everything after the subcommand verbatim to the
     # engine parser (its flags include --domain, --workers, ...).
-    if argv and argv[0] in ("crawl", "mega"):
+    if argv and argv[0] == "crawl":
         from .cli import main as engine_main
 
         return int(engine_main(argv[1:]))
+    if argv and argv[0] == "mega":
+        # cmd_mega consumes --clone-lane/--clone-orgs itself, rest -> engine.
+        return int(cmd_mega(argparse.Namespace(mega_args=argv[1:])))
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

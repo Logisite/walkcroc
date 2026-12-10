@@ -83,7 +83,7 @@ class CrawlSettings(BaseModel):
     max_bytes: int = Field(default=2_000_000, ge=10_000, le=50_000_000)
     max_retries: int = Field(default=2, ge=0, le=8)
     respect_robots: bool = True
-    out_dir: Path = Path("./crawl-output")
+    out_dir: Path = Path("/root/projects/internship/leads/crawl-output")
     github_mode: str = Field(default="api", pattern="^(api|clone|both)$")
     graph_expand_depth: int = Field(default=0, ge=0, le=4)
 

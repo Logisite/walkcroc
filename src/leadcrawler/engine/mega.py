@@ -151,8 +151,157 @@ class MegaCrawler:
                  stats["rendered"], stats["emails"], stats["errors"], len(remaining))
         return stats
 
+    # -- clone lane (full clones, mined locally, same graph) --------------
+    def _clone_lane(self, orgs: list[str]) -> dict:
+        """Full-clone + git-log + header-sweep mining INSIDE the mega crawler.
+
+        This is the codified clone_mine lane: one listing call per org
+        (known-repos fallback on API failure), full clones under the
+        output dir (never /tmp), mined, then deleted. Deposits go to
+        the shared graph.db via the engine's GraphDB handle.
+        """
+        from ..intel import github as github_intel
+
+        stats = {"orgs": len(orgs), "repos": 0, "commit_emails": 0, "header_emails": 0, "errors": 0}
+        if self.engine.graph is None:
+            return stats
+        clones_root = self.cfg.out_path("clones")
+        clones_root.mkdir(parents=True, exist_ok=True)
+        for org in orgs:
+            org_root = clones_root / org
+            org_root.mkdir(parents=True, exist_ok=True)
+            try:
+                result = github_intel.collect_org_clone(
+                    self.engine.graph, org, max_repos=12, cleanup=True, header_sweep=True)
+            except Exception as e:  # noqa: BLE001 - lane failure must not kill the mega cycle
+                log.warning("clone lane org %s failed: %s", org, e)
+                stats["errors"] += 1
+                continue
+            for repo_stats in result.get("repos", []):
+                stats["repos"] += 1
+                stats["commit_emails"] += int(repo_stats.get("commit_emails", 0) or 0)
+                stats["header_emails"] += int(repo_stats.get("header_emails", 0) or 0)
+            try:
+                org_root.rmdir()
+            except Exception:
+                pass
+            if self.stop_event.is_set():
+                break
+        return stats
+
+    # -- deep lane (Camoufox site walks, the old deep_crawler, inside mega) --
+    def deep_walk_domains(self, domains: list[str], max_pages: int = 15,
+                          budget_seconds: int = 180) -> dict:
+        """Browser-rendered BFS per domain — the former deep_crawler lane,
+        now depositing into the shared graph/frontier (never /tmp:
+        clones/state live under the output dir)."""
+        stats = {"domains": 0, "pages": 0, "emails": 0, "errors": 0}
+        if not self._browser_lane_available():
+            log.info("deep lane unavailable (camoufox missing); skipping %d domains", len(domains))
+            return stats
+        from camoufox.sync_api import Camoufox
+
+        import re as _re
+        email_re = _re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+        start_re = _re.compile(r"(about|team|contact|career|legal|privacy|terms|manifesto|blog|company|imprint|people|join|author)", _re.I)
+        skip_prefixes = ("/cdn-cgi/", "/wp-admin/", "/wp-login", "/cart", "/checkout", "/login", "/signup", "/register", "/account")
+
+        def cf_dec(hexstr):
+            try:
+                b = bytes.fromhex(hexstr)
+                return "".join(chr(x ^ b[0]) for x in b[1:])
+            except Exception:
+                return ""
+
+        results_path = self.cfg.out_path("deep_results.jsonl")
+        with Camoufox(headless=True, humanize=True, os="linux", locale="en-US") as browser:
+            with open(results_path, "a", encoding="utf-8") as fh:
+                for domain in domains:
+                    if self.stop_event.is_set():
+                        break
+                    stats["domains"] += 1
+                    dstart = time.time()
+                    ctx = browser.new_context()
+                    seen: set[str] = set()
+                    queue = [f"https://{domain}/"]
+                    pages = 0
+                    try:
+                        while queue and pages < max_pages and (time.time() - dstart) < budget_seconds:
+                            if self.stop_event.is_set():
+                                break
+                            url = queue.pop(0)
+                            from urllib.parse import urlparse as _up
+                            path = _up(url).path or "/"
+                            host = (_up(url).hostname or "").lower()
+                            if url in seen or any(path.startswith(p) for p in skip_prefixes):
+                                continue
+                            if not (host == domain or host.endswith("." + domain)):
+                                continue
+                            seen.add(url)
+                            page = ctx.new_page()
+                            rec = {"domain": domain, "url": url, "ts": time.time()}
+                            try:
+                                resp = page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+                                page.wait_for_timeout(1200)
+                                body = page.inner_text("body")[:30000]
+                                emails = set(email_re.findall(body))
+                                try:
+                                    for m in page.evaluate("() => Array.from(document.querySelectorAll('a[href^=\"mailto:\"]')).map(a => a.getAttribute('href'))") or []:
+                                        emails.update(email_re.findall(m))
+                                except Exception:
+                                    pass
+                                try:
+                                    for h in page.evaluate("() => Array.from(document.querySelectorAll('[data-cfemail]')).map(e => e.getAttribute('data-cfemail'))") or []:
+                                        dd = cf_dec(h)
+                                        if "@" in dd:
+                                            emails.add(dd)
+                                except Exception:
+                                    pass
+                                rec.update({"status": resp.status if resp else None, "title": page.title(),
+                                            "emails": sorted(emails), "ts": time.time()})
+                                stats["emails"] += len(emails)
+                                if self.engine.graph is not None:
+                                    for em in emails:
+                                        try:
+                                            self.engine.graph.add_edge("page", page.url, "found_on", "email", em, page.url)
+                                        except Exception:
+                                            pass
+                                try:
+                                    links = page.evaluate("() => Array.from(document.querySelectorAll('a[href]')).map(a => a.href)") or []
+                                except Exception:
+                                    links = []
+                                cands = []
+                                for href in links:
+                                    hh = (_up(href).hostname or "").lower()
+                                    pp = _up(href).path or "/"
+                                    if (hh == domain or hh.endswith("." + domain)) and href not in seen:
+                                        cands.append((0 if start_re.search(pp) else 1, href))
+                                cands.sort(key=lambda x: x[0])
+                                for _, href in cands[:20]:
+                                    if href not in queue:
+                                        queue.append(href)
+                            except Exception as e:  # noqa: BLE001 - supervisor rule
+                                rec["error"] = str(e)[:200]
+                                stats["errors"] += 1
+                                log.warning("deep lane %s failed: %s", url, e)
+                            finally:
+                                page.close()
+                            fh.write(json.dumps(rec) + "\n")
+                            fh.flush()
+                            try:
+                                import os as _os
+                                _os.fsync(fh.fileno())
+                            except Exception:
+                                pass
+                            pages += 1
+                            stats["pages"] += 1
+                    finally:
+                        ctx.close()
+        return stats
+
     # -- one orchestration cycle -------------------------------------------
-    def run_cycle(self, domains: list[str]) -> dict:
+    def run_cycle(self, domains: list[str], clone_orgs: list[str] | None = None,
+                  deep_domains: list[str] | None = None) -> dict:
         summaries = self.engine.crawl_domains(domains)
         stats = {"domains": len(summaries),
                  "pages": sum(s.pages for s in summaries),
@@ -163,6 +312,24 @@ class MegaCrawler:
             stats["emails"] += bstats.get("emails", 0)
         else:
             stats["browser"] = {"queued_only": True}
+        if self.cfg.clone_lane and clone_orgs:
+            try:
+                cstats = self._clone_lane(clone_orgs)
+                stats["clone_lane"] = cstats
+                stats["emails"] += cstats.get("commit_emails", 0) + cstats.get("header_emails", 0)
+            except Exception as e:  # noqa: BLE001 - supervisor rule: lane dies, crawler lives
+                log.warning("clone lane failed: %s", e)
+                stats["clone_lane"] = {"error": str(e)[:200]}
+        if deep_domains:
+            try:
+                dstats = self.deep_walk_domains(
+                    deep_domains, max_pages=self.cfg.deep_max_pages,
+                    budget_seconds=self.cfg.domain_time_budget * 2)
+                stats["deep_lane"] = dstats
+                stats["emails"] += dstats.get("emails", 0)
+            except Exception as e:  # noqa: BLE001 - supervisor rule: lane dies, crawler lives
+                log.warning("deep lane failed: %s", e)
+                stats["deep_lane"] = {"error": str(e)[:200]}
         if self.engine.graph is not None:
             stats["graph"] = self.engine.graph.stats()
         stats["frontier"] = self.engine.frontier.stats()
