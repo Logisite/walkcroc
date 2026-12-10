@@ -53,8 +53,21 @@ def is_junk_email(email: str) -> bool:
     if dom.rsplit(".", 1)[-1] in {"example", "test", "invalid", "localhost"}:
         return True
     # DMARC validation mailboxes from DNS intel: dmarc@..., xxx@dmarc.*,
-    # xxx@*.dmarcanalyzer.com — plumbing, never people
-    if local.split("+")[0].startswith("dmarc") or any(p.startswith("dmarc") for p in dom.split(".")):
+    # xxx@*.dmarcanalyzer.com, xxx@inbox.ondmarc.com, xxx@rua.powerdmarc.com
+    # — plumbing, never people (any domain label containing "dmarc")
+    if local.split("+")[0].startswith("dmarc") or any("dmarc" in p for p in dom.split(".")):
+        return True
+    # URL/scrape artifacts: localpart starting with +, - or % (+hn@, --data@)
+    if local[:1] in {"+", "-", "%"}:
+        return True
+    # file-extension TLDs from binary/doc URLs (--data@request.json, x@cameras.mp4)
+    if dom.rsplit(".", 1)[-1] in {"json", "mp4", "dmg", "png", "jpg", "jpeg",
+                                   "gif", "webm", "mp3", "exe", "dll", "tar",
+                                   "gz", "html", "htm", "php", "js", "css", "xml"}:
+        return True
+    # placeholder/register domains + disposable relay aliases (anonaddy)
+    if dom in PLACEHOLDER_DOMAINS or dom == "anonaddy.com" or dom.endswith(".anonaddy.com") \
+            or ".anonaddy." in dom:
         return True
     return False
 

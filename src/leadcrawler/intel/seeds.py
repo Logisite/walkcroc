@@ -109,12 +109,22 @@ def discovered_domains(root: Path) -> set[str]:
     return out
 
 
+# Western-only spec: registrable domains under these suffixes are excluded
+# at read time (HN discovery scrapes them from comments/repos, e.g.
+# ustc.edu.cn / tsinghua.edu.cn contributors via GitHub-header mining).
+_NONWESTERN_SUFFIXES = (".cn", ".hk", ".jp", ".kr", ".tw", ".sg", ".ac.in", ".in")
+
+
+def _western(d: str) -> bool:
+    return not any(d == s.lstrip(".") or d.endswith(s) for s in _NONWESTERN_SUFFIXES)
+
+
 def project_domains(root: Path, include_hn: bool = True) -> list[str]:
     domains = domains_from_markdown_tables(root)
     if include_hn:
         domains |= domains_from_hn_emails(root)
     domains |= discovered_domains(root)
-    return sorted(d for d in domains if d not in _BIGTECH_DENYLIST)
+    return sorted(d for d in domains if d not in _BIGTECH_DENYLIST and _western(d))
 
 
 def _get_json(url: str, timeout: int = 40):

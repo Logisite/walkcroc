@@ -143,7 +143,7 @@ GENERIC_LOCALPARTS = _load_generic_localparts()
 PLACEHOLDER_DOMAINS = frozenset({
     "example.com", "example.org", "example.net", "example.edu",
     "acme.com", "acme.org", "acme.inc", "domain.com", "yourdomain.com",
-    "company.com", "test.com", "localhost",
+    "company.com", "test.com", "localhost", "email.com",
 })
 
 # Freemail domains: a personal address here can still be a real person's
@@ -1172,12 +1172,22 @@ def discovered_domains(root: Path) -> set[str]:
     return out
 
 
+# Western-only spec: registrable domains under these suffixes are excluded
+# at read time (HN discovery scrapes them from comments/repos, e.g.
+# ustc.edu.cn / tsinghua.edu.cn contributors via GitHub-header mining).
+_NONWESTERN_SUFFIXES = (".cn", ".hk", ".jp", ".kr", ".tw", ".sg", ".ac.in", ".in")
+
+
+def _western(d: str) -> bool:
+    return not any(d == s.lstrip(".") or d.endswith(s) for s in _NONWESTERN_SUFFIXES)
+
+
 def project_domains(root: Path, include_hn: bool = True) -> list[str]:
     domains = domains_from_markdown_tables(root)
     if include_hn:
         domains |= domains_from_hn_emails(root)
     domains |= discovered_domains(root)
-    return sorted(d for d in domains if d not in _BIGTECH_DENYLIST)
+    return sorted(d for d in domains if d not in _BIGTECH_DENYLIST and _western(d))
 
 
 def _get_json(url: str, timeout: int = 40):
@@ -1262,7 +1272,7 @@ def commoncrawl_seed_urls(domain: str, index: str | None = None, limit: int = 60
             break
     return seen
 
-seedlib = _types.SimpleNamespace(_registrable=_registrable, domains_from_markdown_tables=domains_from_markdown_tables, domains_from_hn_emails=domains_from_hn_emails, discovered_domains=discovered_domains, project_domains=project_domains, _get_json=_get_json, crtsh_expand=crtsh_expand, commoncrawl_latest_index=commoncrawl_latest_index, commoncrawl_seed_urls=commoncrawl_seed_urls)  # single-file shim for intel/seeds.py
+seedlib = _types.SimpleNamespace(_registrable=_registrable, domains_from_markdown_tables=domains_from_markdown_tables, domains_from_hn_emails=domains_from_hn_emails, discovered_domains=discovered_domains, _western=_western, project_domains=project_domains, _get_json=_get_json, crtsh_expand=crtsh_expand, commoncrawl_latest_index=commoncrawl_latest_index, commoncrawl_seed_urls=commoncrawl_seed_urls)  # single-file shim for intel/seeds.py
 
 # ======================================================================
 # SECTION: intel/github.py
@@ -2082,8 +2092,21 @@ def is_junk_email(email: str) -> bool:
     if dom.rsplit(".", 1)[-1] in {"example", "test", "invalid", "localhost"}:
         return True
     # DMARC validation mailboxes from DNS intel: dmarc@..., xxx@dmarc.*,
-    # xxx@*.dmarcanalyzer.com — plumbing, never people
-    if local.split("+")[0].startswith("dmarc") or any(p.startswith("dmarc") for p in dom.split(".")):
+    # xxx@*.dmarcanalyzer.com, xxx@inbox.ondmarc.com, xxx@rua.powerdmarc.com
+    # — plumbing, never people (any domain label containing "dmarc")
+    if local.split("+")[0].startswith("dmarc") or any("dmarc" in p for p in dom.split(".")):
+        return True
+    # URL/scrape artifacts: localpart starting with +, - or % (+hn@, --data@)
+    if local[:1] in {"+", "-", "%"}:
+        return True
+    # file-extension TLDs from binary/doc URLs (--data@request.json, x@cameras.mp4)
+    if dom.rsplit(".", 1)[-1] in {"json", "mp4", "dmg", "png", "jpg", "jpeg",
+                                   "gif", "webm", "mp3", "exe", "dll", "tar",
+                                   "gz", "html", "htm", "php", "js", "css", "xml"}:
+        return True
+    # placeholder/register domains + disposable relay aliases (anonaddy)
+    if dom in PLACEHOLDER_DOMAINS or dom == "anonaddy.com" or dom.endswith(".anonaddy.com") \
+            or ".anonaddy." in dom:
         return True
     return False
 

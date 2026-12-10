@@ -135,7 +135,7 @@ GENERIC_LOCALPARTS = _load_generic_localparts()
 PLACEHOLDER_DOMAINS = frozenset({
     "example.com", "example.org", "example.net", "example.edu",
     "acme.com", "acme.org", "acme.inc", "domain.com", "yourdomain.com",
-    "company.com", "test.com", "localhost",
+    "company.com", "test.com", "localhost", "email.com",
 })
 
 # Freemail domains: a personal address here can still be a real person's
