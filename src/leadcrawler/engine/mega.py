@@ -203,7 +203,7 @@ class MegaCrawler:
     # -- deep lane (Camoufox site walks, the old deep_crawler, inside mega) --
     def deep_walk_domains(self, domains: list[str], max_pages: int = 15,
                           budget_seconds: int = 180) -> dict:
-        """Browser-rendered BFS per domain — the former deep_crawler lane,
+        """Browser-rendered BFS per domain: the former deep_crawler lane,
         now depositing into the shared graph/frontier (never /tmp:
         clones/state live under the output dir)."""
         stats = {"domains": 0, "pages": 0, "emails": 0, "errors": 0}
@@ -322,10 +322,6 @@ class MegaCrawler:
         stats = {"domains": len(summaries),
                  "pages": sum(s.pages for s in summaries),
                  "emails": sum(len(s.emails) for s in summaries)}
-        # Deepen pass: domains that yielded emails are proven fertile, so
-        # re-walk them deeper (more pages, depth+1) to reach author/team
-        # branches pass 1's caps cut off. Zero-yield domains stay cheap.
-        # (HTTP lane only; the browser lane still re-walks everything.)
         if getattr(self.cfg, "deepen_pass", False):
             yielding = [s.domain for s in summaries if s.emails and not s.skipped_done]
             if yielding:
@@ -347,8 +343,6 @@ class MegaCrawler:
                 stats["emails"] += stats["deepen"]["emails"]
                 summaries = summaries + summaries2
         if self._browser_lane_available():
-            # drain cap raised from 20: HTTP queues js_empty/failed pages
-            # faster than 20/cycle, so the old cap grew the backlog forever
             bstats = self.drain_browser_lane(max_pages=150)
             stats["browser"] = bstats
             stats["emails"] += bstats.get("emails", 0)
@@ -363,11 +357,6 @@ class MegaCrawler:
                 log.warning("clone lane failed: %s", e)
                 stats["clone_lane"] = {"error": str(e)[:200]}
         if deep_domains:
-            # Deep lane re-walks EVERY pending domain by design (user
-            # direction): HTTP finding some emails does not mean the
-            # browser won't find more (JS-rendered team/contact pages).
-            # Every browser-found email deposits into the shared graph
-            # (page -> found_on -> email) in drain/deep lanes below.
             try:
                 dstats = self.deep_walk_domains(
                     deep_domains, max_pages=self.cfg.deep_max_pages,
@@ -380,8 +369,6 @@ class MegaCrawler:
         if self.engine.graph is not None:
             stats["graph"] = self.engine.graph.stats()
         stats["frontier"] = self.engine.frontier.stats()
-        # checkpoint state.json after browser/clone/deep lanes too (was
-        # only refreshed during the HTTP phase, so it lagged a full cycle)
         try:
             with self.engine._write_lock:
                 self.engine._checkpoint_locked()

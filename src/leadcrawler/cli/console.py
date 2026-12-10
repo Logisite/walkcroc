@@ -213,9 +213,6 @@ def cmd_mega(args) -> int:
             if not domains:
                 log.warning("collect_domains returned 0 domains (check INTERNSHIP_ROOT=%s); "
                             "scheduler scoping disabled this cycle", PROJECT_ROOT)
-            # scheduler seed scope = the FULL seed list (not this cycle's
-            # capped batch), so on-target intel for any seed company is
-            # kept and only true off-seed expansion noise is pruned.
             mega.engine.seed_domains = {
                 d.lower().split(":")[0].removeprefix("www.") for d in domains}
             pending = mega.pending_domains(domains, cap=eargs.max_domains)
@@ -279,9 +276,6 @@ def _pkg_root() -> Path | None:
 
 
 def _latest_sha(repo: str, branch: str) -> str | None:
-    """Remote HEAD sha with fallbacks: GitHub API first (rate-limited to
-    60/hr unauthenticated — a shared VM IP hits 403 fast), then
-    `git ls-remote` over the git protocol (no API quota)."""
     import subprocess
     import urllib.request
 
@@ -319,9 +313,6 @@ def _walker_restart(out_dir: Path) -> bool:
         cmdline = [p.decode() for p in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0") if p]
     except Exception:
         cmdline = []
-    # Inherit the WALKER's environment, not the update shell's: the original
-    # launch ran with INTERNSHIP_ROOT/PYTHONPATH set; losing them relaunches
-    # a walker that finds zero project seeds (observed live 2026-12-10).
     orig_env = dict(os.environ)
     try:
         for kv in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):
@@ -332,10 +323,6 @@ def _walker_restart(out_dir: Path) -> bool:
         pass
     print(f"restarting walker pid={pid}: {' '.join(cmdline)[:160]}")
     os.kill(pid, 15)
-    # Graceful handlers finish the current page/lane step; a clone-lane
-    # `git clone` subprocess alone can run to its 300s timeout (observed
-    # live 2026-12-10: walker ignored the 90s grace inside a clone).
-    # Wait up to ~6 min before declaring the restart failed.
     for _ in range(72):
         try:
             os.kill(pid, 0)

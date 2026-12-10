@@ -1,23 +1,4 @@
-"""Scheduler: prioritised forward search + periodic graph reorganisation.
-
-Why this exists: unguided expansion floods the graph with fork-world
-noise (contributors at unrelated big-tech domains). The scheduler fixes
-that with three mechanisms:
-
-1. **Scoped intel** — collectors only deposit person/email edges whose
-   domain is the crawled domain, a known seed, or an org's own
-   maintainers. Everything else is counted as `noise_skipped`, never
-   written as a lead-grade node.
-2. **Priority queue** — pending domains are ordered by expected yield:
-   recent discovery first, then graph-degree (domains connected to many
-   people/repos), then alphabetical. Forward search therefore spends
-   compute where emails actually are.
-3. **Reorganise pass** — runs each cycle: junk-sweep (tokens, validation
-   mailboxes, placeholders, noreply), re-classify kinds with the current
-   wordlists, prune person nodes with no email edge, and rewrite the
-   summary. Node counts only ever go down-or-right; lead-grade counts
-   are what `stats` reports.
-"""
+"""Scoped intel deposits, prioritised pending domains, per-cycle graph reorganisation."""
 from __future__ import annotations
 
 import logging
@@ -52,20 +33,14 @@ def is_junk_email(email: str) -> bool:
     # reserved TLDs used as demo fixtures (portal.example, x.test, ...)
     if dom.rsplit(".", 1)[-1] in {"example", "test", "invalid", "localhost"}:
         return True
-    # DMARC validation mailboxes from DNS intel: dmarc@..., xxx@dmarc.*,
-    # xxx@*.dmarcanalyzer.com, xxx@inbox.ondmarc.com, xxx@rua.powerdmarc.com
-    # — plumbing, never people (any domain label containing "dmarc")
     if local.split("+")[0].startswith("dmarc") or any("dmarc" in p for p in dom.split(".")):
         return True
-    # URL/scrape artifacts: localpart starting with +, - or % (+hn@, --data@)
     if local[:1] in {"+", "-", "%"}:
         return True
-    # file-extension TLDs from binary/doc URLs (--data@request.json, x@cameras.mp4)
     if dom.rsplit(".", 1)[-1] in {"json", "mp4", "dmg", "png", "jpg", "jpeg",
                                    "gif", "webm", "mp3", "exe", "dll", "tar",
                                    "gz", "html", "htm", "php", "js", "css", "xml"}:
         return True
-    # placeholder/register domains + disposable relay aliases (anonaddy)
     if dom in PLACEHOLDER_DOMAINS or dom == "anonaddy.com" or dom.endswith(".anonaddy.com") \
             or ".anonaddy." in dom:
         return True
@@ -163,10 +138,6 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict:
 
     before = graph.stats()
     if not seed_domains:
-        # Empty seed set = env/config failure upstream (e.g. INTERNSHIP_ROOT
-        # lost on relaunch -> zero project domains). Running anyway would
-        # prune every seed-domain email as off-seed noise (observed live
-        # 2026-12-10: 459 legit maintainer emails deleted). Refuse.
         log.warning("reorganise skipped: seed_domains is empty (graph untouched)")
         return {"ts": time.time(), "skipped": "empty_seed_domains",
                 "before": before, "after": before, "seed_domains": 0}
@@ -192,9 +163,6 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict:
         seeds = {s.lower().removeprefix("www.") for s in seed_domains}
         for nid, label, props_json in rows:
             srcs = sources.get(nid, [])
-            # match bare "github" too: clone-lane sources also appear as
-            # "github:Owner/repo" / "github:Owner/repo:HEAD:path" (no .com),
-            # which evaded the earlier github.com-only check (terrchen@ case)
             noise_only = bool(srcs) and all(
                 ("github" in s or "npmjs" in s or "gitee" in s) for s in srcs)
             if is_junk_email(label) or (noise_only and not on_target(label, seeds)):
@@ -207,9 +175,6 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict:
             props = _json.loads(props_json or "{}")
             new_kind = _reclassify(label, seeds)
             if new_kind in ("generic", "placeholder"):
-                # user directive: generic functional boxes are not leads and
-                # are not kept in the graph at all (raw sightings remain in
-                # results.jsonl / browser_results / deep_results)
                 graph._conn.execute("DELETE FROM edges WHERE dst=? OR src=?", (nid, nid))
                 graph._conn.execute("DELETE FROM nodes WHERE id=?", (nid,))
                 pruned_generic += 1

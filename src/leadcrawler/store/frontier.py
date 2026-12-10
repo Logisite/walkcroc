@@ -47,6 +47,16 @@ class Frontier:
                 fetched_at REAL NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_visited_domain ON visited(domain);
+            CREATE TABLE IF NOT EXISTS queued_urls (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                domain TEXT NOT NULL,
+                url_hash TEXT NOT NULL,
+                url TEXT NOT NULL,
+                priority INTEGER NOT NULL DEFAULT 0,
+                depth INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(domain, url_hash)
+            );
+            CREATE INDEX IF NOT EXISTS idx_queue_domain_pri ON queued_urls(domain, priority DESC, id);
             """
         )
 
@@ -87,9 +97,42 @@ class Frontier:
             )
             self._conn.commit()
 
+    # durable per-domain URL queue, priority DESC then FIFO
+    def enqueue_url(self, domain: str, url: str, priority: int, depth: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT OR IGNORE INTO queued_urls(domain, url_hash, url, priority, depth) "
+                "VALUES (?,?,?,?,?)", (domain, url_hash(url), url, priority, depth))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def dequeue_url(self, domain: str, url: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM queued_urls WHERE domain=? AND url_hash=?",
+                (domain, url_hash(url)))
+            self._conn.commit()
+
+    def queued_urls(self, domain: str) -> list[tuple[int, str, int]]:
+        """All queued (priority, url, depth) rows for a domain, pop order."""
+        with self._lock:
+            return [(p, u, d) for u, p, d in self._conn.execute(
+                "SELECT url, priority, depth FROM queued_urls WHERE domain=? "
+                "ORDER BY priority DESC, id ASC", (domain,)).fetchall()]
+
+    def queue_len(self, domain: str) -> int:
+        with self._lock:
+            return self._conn.execute(
+                "SELECT COUNT(*) FROM queued_urls WHERE domain=?", (domain,)).fetchone()[0]
+
+    def finish_domain_status(self, domain: str, pages: int, emails_found: int, status: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE domains SET status=?, pages=?, emails_found=?, updated_at=? WHERE domain=?",
+                (status, pages, emails_found, time.time(), domain))
+            self._conn.commit()
+
     def reopen_domain(self, domain: str) -> None:
-        """Reset a finished domain to pending and forget its visited URLs,
-        so a deeper second pass re-walks the tree with larger caps."""
         with self._lock:
             self._conn.execute("DELETE FROM visited WHERE domain=?", (domain,))
             self._conn.execute(

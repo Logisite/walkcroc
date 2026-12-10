@@ -141,14 +141,7 @@ class Crawler:
         return (p.hostname or "").lower()
 
     def _seed_urls(self, domain: str, origin: str) -> list[tuple[int, str, int]]:
-        """(priority, url, depth) seeds: homepage, sitemap (capped), commoncrawl.
-
-        Sitemap is capped at 20 seeds (priority-path URLs first): uncapped
-        sitemaps (up to 400 queued) starved homepage-link BFS of the page
-        budget, leaving depth>=2 at ~1% of pages. The cap frees budget for
-        the actual link tree while keeping the highest-value sitemap pages.
-        Domains with <5 sitemap URLs fall back to Common Crawl index seeds.
-        """
+        """(priority, url, depth) seeds: homepage, sitemap (capped at 20), commoncrawl."""
         seeds: list[tuple[int, str, int]] = [(100, origin + "/", 0)]
         sm_urls: list[str] = []
         try:
@@ -200,7 +193,12 @@ class Crawler:
                 return
             queued.add(key)
             heapq.heappush(heap, (-priority, self._next_seq(), url, depth))
+            self.frontier.enqueue_url(domain, url, priority, depth)
 
+        for pri, url, depth in self.frontier.queued_urls(domain):
+            if url not in queued:
+                queued.add(url)
+                heapq.heappush(heap, (-pri, self._next_seq(), url, depth))
         for pri, url, depth in self._seed_urls(domain, origin):
             push(pri, url, depth)
 
@@ -212,6 +210,7 @@ class Crawler:
             if (time.time() - started) > self.cfg.domain_time_budget:
                 break
             negpri, _, url, depth = heapq.heappop(heap)
+            self.frontier.dequeue_url(domain, url)
             if self.frontier.seen(url):
                 continue
             path = urlparse(url).path or "/"
@@ -265,8 +264,6 @@ class Crawler:
                             self._noise_skipped += 1
                             continue
                         if e.kind in ("generic", "placeholder"):
-                            # generic functional boxes are not leads and are
-                            # not graphed (still recorded in results.jsonl)
                             self._noise_skipped += 1
                             continue
                         try:
@@ -315,12 +312,18 @@ class Crawler:
         ok = pages_done > 0
         if not ok:
             summary.error = "no pages fetched"
-        # intel phase: every collector isolated — failures logged, never raised
+        # intel phase: every collector isolated, failures logged, never raised
         self._run_intel(domain, gh_orgs, summary)
-        self.frontier.finish_domain(domain, pages_done, len(summary.emails), ok)
-        log.info("domain done %s pages=%d emails=%d intel_errors=%d browser_queued=%d blocked_robots=%d",
-                 domain, pages_done, len(summary.emails), summary.intel_errors,
-                 summary.browser_queued, summary.blocked_robots)
+        remaining = self.frontier.queue_len(domain)
+        if remaining > 0 and ok:
+            self.frontier.finish_domain_status(domain, pages_done, len(summary.emails), "partial")
+            log.info("domain partial %s pages=%d emails=%d queued_branches=%d",
+                     domain, pages_done, len(summary.emails), remaining)
+        else:
+            self.frontier.finish_domain(domain, pages_done, len(summary.emails), ok)
+            log.info("domain done %s pages=%d emails=%d intel_errors=%d browser_queued=%d blocked_robots=%d",
+                     domain, pages_done, len(summary.emails), summary.intel_errors,
+                     summary.browser_queued, summary.blocked_robots)
         return summary
 
     def _run_intel(self, domain: str, gh_orgs: set[str], summary: DomainSummary) -> None:

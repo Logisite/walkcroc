@@ -731,6 +731,16 @@ class Frontier:
                 fetched_at REAL NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_visited_domain ON visited(domain);
+            CREATE TABLE IF NOT EXISTS queued_urls (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                domain TEXT NOT NULL,
+                url_hash TEXT NOT NULL,
+                url TEXT NOT NULL,
+                priority INTEGER NOT NULL DEFAULT 0,
+                depth INTEGER NOT NULL DEFAULT 0,
+                UNIQUE(domain, url_hash)
+            );
+            CREATE INDEX IF NOT EXISTS idx_queue_domain_pri ON queued_urls(domain, priority DESC, id);
             """
         )
 
@@ -771,9 +781,42 @@ class Frontier:
             )
             self._conn.commit()
 
+    # durable per-domain URL queue, priority DESC then FIFO
+    def enqueue_url(self, domain: str, url: str, priority: int, depth: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT OR IGNORE INTO queued_urls(domain, url_hash, url, priority, depth) "
+                "VALUES (?,?,?,?,?)", (domain, url_hash(url), url, priority, depth))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def dequeue_url(self, domain: str, url: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM queued_urls WHERE domain=? AND url_hash=?",
+                (domain, url_hash(url)))
+            self._conn.commit()
+
+    def queued_urls(self, domain: str) -> list[tuple[int, str, int]]:
+        """All queued (priority, url, depth) rows for a domain, pop order."""
+        with self._lock:
+            return [(p, u, d) for u, p, d in self._conn.execute(
+                "SELECT url, priority, depth FROM queued_urls WHERE domain=? "
+                "ORDER BY priority DESC, id ASC", (domain,)).fetchall()]
+
+    def queue_len(self, domain: str) -> int:
+        with self._lock:
+            return self._conn.execute(
+                "SELECT COUNT(*) FROM queued_urls WHERE domain=?", (domain,)).fetchone()[0]
+
+    def finish_domain_status(self, domain: str, pages: int, emails_found: int, status: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE domains SET status=?, pages=?, emails_found=?, updated_at=? WHERE domain=?",
+                (status, pages, emails_found, time.time(), domain))
+            self._conn.commit()
+
     def reopen_domain(self, domain: str) -> None:
-        """Reset a finished domain to pending and forget its visited URLs,
-        so a deeper second pass re-walks the tree with larger caps."""
         with self._lock:
             self._conn.execute("DELETE FROM visited WHERE domain=?", (domain,))
             self._conn.execute(
@@ -2040,26 +2083,7 @@ graphwalk = _types.SimpleNamespace(expand=expand)  # single-file shim for intel/
 # SECTION: engine/scheduler.py
 # ======================================================================
 
-"""Scheduler: prioritised forward search + periodic graph reorganisation.
-
-Why this exists: unguided expansion floods the graph with fork-world
-noise (contributors at unrelated big-tech domains). The scheduler fixes
-that with three mechanisms:
-
-1. **Scoped intel** — collectors only deposit person/email edges whose
-   domain is the crawled domain, a known seed, or an org's own
-   maintainers. Everything else is counted as `noise_skipped`, never
-   written as a lead-grade node.
-2. **Priority queue** — pending domains are ordered by expected yield:
-   recent discovery first, then graph-degree (domains connected to many
-   people/repos), then alphabetical. Forward search therefore spends
-   compute where emails actually are.
-3. **Reorganise pass** — runs each cycle: junk-sweep (tokens, validation
-   mailboxes, placeholders, noreply), re-classify kinds with the current
-   wordlists, prune person nodes with no email edge, and rewrite the
-   summary. Node counts only ever go down-or-right; lead-grade counts
-   are what `stats` reports.
-"""
+"""Scoped intel deposits, prioritised pending domains, per-cycle graph reorganisation."""
 
 import logging
 import re
@@ -2091,20 +2115,14 @@ def is_junk_email(email: str) -> bool:
     # reserved TLDs used as demo fixtures (portal.example, x.test, ...)
     if dom.rsplit(".", 1)[-1] in {"example", "test", "invalid", "localhost"}:
         return True
-    # DMARC validation mailboxes from DNS intel: dmarc@..., xxx@dmarc.*,
-    # xxx@*.dmarcanalyzer.com, xxx@inbox.ondmarc.com, xxx@rua.powerdmarc.com
-    # — plumbing, never people (any domain label containing "dmarc")
     if local.split("+")[0].startswith("dmarc") or any("dmarc" in p for p in dom.split(".")):
         return True
-    # URL/scrape artifacts: localpart starting with +, - or % (+hn@, --data@)
     if local[:1] in {"+", "-", "%"}:
         return True
-    # file-extension TLDs from binary/doc URLs (--data@request.json, x@cameras.mp4)
     if dom.rsplit(".", 1)[-1] in {"json", "mp4", "dmg", "png", "jpg", "jpeg",
                                    "gif", "webm", "mp3", "exe", "dll", "tar",
                                    "gz", "html", "htm", "php", "js", "css", "xml"}:
         return True
-    # placeholder/register domains + disposable relay aliases (anonaddy)
     if dom in PLACEHOLDER_DOMAINS or dom == "anonaddy.com" or dom.endswith(".anonaddy.com") \
             or ".anonaddy." in dom:
         return True
@@ -2202,10 +2220,6 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict:
 
     before = graph.stats()
     if not seed_domains:
-        # Empty seed set = env/config failure upstream (e.g. INTERNSHIP_ROOT
-        # lost on relaunch -> zero project domains). Running anyway would
-        # prune every seed-domain email as off-seed noise (observed live
-        # 2026-12-10: 459 legit maintainer emails deleted). Refuse.
         log.warning("reorganise skipped: seed_domains is empty (graph untouched)")
         return {"ts": time.time(), "skipped": "empty_seed_domains",
                 "before": before, "after": before, "seed_domains": 0}
@@ -2231,9 +2245,6 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict:
         seeds = {s.lower().removeprefix("www.") for s in seed_domains}
         for nid, label, props_json in rows:
             srcs = sources.get(nid, [])
-            # match bare "github" too: clone-lane sources also appear as
-            # "github:Owner/repo" / "github:Owner/repo:HEAD:path" (no .com),
-            # which evaded the earlier github.com-only check (terrchen@ case)
             noise_only = bool(srcs) and all(
                 ("github" in s or "npmjs" in s or "gitee" in s) for s in srcs)
             if is_junk_email(label) or (noise_only and not on_target(label, seeds)):
@@ -2246,9 +2257,6 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict:
             props = _json.loads(props_json or "{}")
             new_kind = _reclassify(label, seeds)
             if new_kind in ("generic", "placeholder"):
-                # user directive: generic functional boxes are not leads and
-                # are not kept in the graph at all (raw sightings remain in
-                # results.jsonl / browser_results / deep_results)
                 graph._conn.execute("DELETE FROM edges WHERE dst=? OR src=?", (nid, nid))
                 graph._conn.execute("DELETE FROM nodes WHERE id=?", (nid,))
                 pruned_generic += 1
@@ -2414,14 +2422,7 @@ class Crawler:
         return (p.hostname or "").lower()
 
     def _seed_urls(self, domain: str, origin: str) -> list[tuple[int, str, int]]:
-        """(priority, url, depth) seeds: homepage, sitemap (capped), commoncrawl.
-
-        Sitemap is capped at 20 seeds (priority-path URLs first): uncapped
-        sitemaps (up to 400 queued) starved homepage-link BFS of the page
-        budget, leaving depth>=2 at ~1% of pages. The cap frees budget for
-        the actual link tree while keeping the highest-value sitemap pages.
-        Domains with <5 sitemap URLs fall back to Common Crawl index seeds.
-        """
+        """(priority, url, depth) seeds: homepage, sitemap (capped at 20), commoncrawl."""
         seeds: list[tuple[int, str, int]] = [(100, origin + "/", 0)]
         sm_urls: list[str] = []
         try:
@@ -2473,7 +2474,12 @@ class Crawler:
                 return
             queued.add(key)
             heapq.heappush(heap, (-priority, self._next_seq(), url, depth))
+            self.frontier.enqueue_url(domain, url, priority, depth)
 
+        for pri, url, depth in self.frontier.queued_urls(domain):
+            if url not in queued:
+                queued.add(url)
+                heapq.heappush(heap, (-pri, self._next_seq(), url, depth))
         for pri, url, depth in self._seed_urls(domain, origin):
             push(pri, url, depth)
 
@@ -2485,6 +2491,7 @@ class Crawler:
             if (time.time() - started) > self.cfg.domain_time_budget:
                 break
             negpri, _, url, depth = heapq.heappop(heap)
+            self.frontier.dequeue_url(domain, url)
             if self.frontier.seen(url):
                 continue
             path = urlparse(url).path or "/"
@@ -2538,8 +2545,6 @@ class Crawler:
                             self._noise_skipped += 1
                             continue
                         if e.kind in ("generic", "placeholder"):
-                            # generic functional boxes are not leads and are
-                            # not graphed (still recorded in results.jsonl)
                             self._noise_skipped += 1
                             continue
                         try:
@@ -2588,12 +2593,18 @@ class Crawler:
         ok = pages_done > 0
         if not ok:
             summary.error = "no pages fetched"
-        # intel phase: every collector isolated — failures logged, never raised
+        # intel phase: every collector isolated, failures logged, never raised
         self._run_intel(domain, gh_orgs, summary)
-        self.frontier.finish_domain(domain, pages_done, len(summary.emails), ok)
-        log.info("domain done %s pages=%d emails=%d intel_errors=%d browser_queued=%d blocked_robots=%d",
-                 domain, pages_done, len(summary.emails), summary.intel_errors,
-                 summary.browser_queued, summary.blocked_robots)
+        remaining = self.frontier.queue_len(domain)
+        if remaining > 0 and ok:
+            self.frontier.finish_domain_status(domain, pages_done, len(summary.emails), "partial")
+            log.info("domain partial %s pages=%d emails=%d queued_branches=%d",
+                     domain, pages_done, len(summary.emails), remaining)
+        else:
+            self.frontier.finish_domain(domain, pages_done, len(summary.emails), ok)
+            log.info("domain done %s pages=%d emails=%d intel_errors=%d browser_queued=%d blocked_robots=%d",
+                     domain, pages_done, len(summary.emails), summary.intel_errors,
+                     summary.browser_queued, summary.blocked_robots)
         return summary
 
     def _run_intel(self, domain: str, gh_orgs: set[str], summary: DomainSummary) -> None:
@@ -2900,7 +2911,7 @@ class MegaCrawler:
     # -- deep lane (Camoufox site walks, the old deep_crawler, inside mega) --
     def deep_walk_domains(self, domains: list[str], max_pages: int = 15,
                           budget_seconds: int = 180) -> dict:
-        """Browser-rendered BFS per domain — the former deep_crawler lane,
+        """Browser-rendered BFS per domain: the former deep_crawler lane,
         now depositing into the shared graph/frontier (never /tmp:
         clones/state live under the output dir)."""
         stats = {"domains": 0, "pages": 0, "emails": 0, "errors": 0}
@@ -3019,10 +3030,6 @@ class MegaCrawler:
         stats = {"domains": len(summaries),
                  "pages": sum(s.pages for s in summaries),
                  "emails": sum(len(s.emails) for s in summaries)}
-        # Deepen pass: domains that yielded emails are proven fertile, so
-        # re-walk them deeper (more pages, depth+1) to reach author/team
-        # branches pass 1's caps cut off. Zero-yield domains stay cheap.
-        # (HTTP lane only; the browser lane still re-walks everything.)
         if getattr(self.cfg, "deepen_pass", False):
             yielding = [s.domain for s in summaries if s.emails and not s.skipped_done]
             if yielding:
@@ -3044,8 +3051,6 @@ class MegaCrawler:
                 stats["emails"] += stats["deepen"]["emails"]
                 summaries = summaries + summaries2
         if self._browser_lane_available():
-            # drain cap raised from 20: HTTP queues js_empty/failed pages
-            # faster than 20/cycle, so the old cap grew the backlog forever
             bstats = self.drain_browser_lane(max_pages=150)
             stats["browser"] = bstats
             stats["emails"] += bstats.get("emails", 0)
@@ -3060,11 +3065,6 @@ class MegaCrawler:
                 log.warning("clone lane failed: %s", e)
                 stats["clone_lane"] = {"error": str(e)[:200]}
         if deep_domains:
-            # Deep lane re-walks EVERY pending domain by design (user
-            # direction): HTTP finding some emails does not mean the
-            # browser won't find more (JS-rendered team/contact pages).
-            # Every browser-found email deposits into the shared graph
-            # (page -> found_on -> email) in drain/deep lanes below.
             try:
                 dstats = self.deep_walk_domains(
                     deep_domains, max_pages=self.cfg.deep_max_pages,
@@ -3077,8 +3077,6 @@ class MegaCrawler:
         if self.engine.graph is not None:
             stats["graph"] = self.engine.graph.stats()
         stats["frontier"] = self.engine.frontier.stats()
-        # checkpoint state.json after browser/clone/deep lanes too (was
-        # only refreshed during the HTTP phase, so it lagged a full cycle)
         try:
             with self.engine._write_lock:
                 self.engine._checkpoint_locked()
@@ -3498,9 +3496,6 @@ def cmd_mega(args) -> int:
             if not domains:
                 log.warning("collect_domains returned 0 domains (check INTERNSHIP_ROOT=%s); "
                             "scheduler scoping disabled this cycle", PROJECT_ROOT)
-            # scheduler seed scope = the FULL seed list (not this cycle's
-            # capped batch), so on-target intel for any seed company is
-            # kept and only true off-seed expansion noise is pruned.
             mega.engine.seed_domains = {
                 d.lower().split(":")[0].removeprefix("www.") for d in domains}
             pending = mega.pending_domains(domains, cap=eargs.max_domains)
@@ -3564,9 +3559,6 @@ def _pkg_root() -> Path | None:
 
 
 def _latest_sha(repo: str, branch: str) -> str | None:
-    """Remote HEAD sha with fallbacks: GitHub API first (rate-limited to
-    60/hr unauthenticated — a shared VM IP hits 403 fast), then
-    `git ls-remote` over the git protocol (no API quota)."""
     import subprocess
     import urllib.request
 
@@ -3604,9 +3596,6 @@ def _walker_restart(out_dir: Path) -> bool:
         cmdline = [p.decode() for p in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0") if p]
     except Exception:
         cmdline = []
-    # Inherit the WALKER's environment, not the update shell's: the original
-    # launch ran with INTERNSHIP_ROOT/PYTHONPATH set; losing them relaunches
-    # a walker that finds zero project seeds (observed live 2026-12-10).
     orig_env = dict(os.environ)
     try:
         for kv in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):
@@ -3617,10 +3606,6 @@ def _walker_restart(out_dir: Path) -> bool:
         pass
     print(f"restarting walker pid={pid}: {' '.join(cmdline)[:160]}")
     os.kill(pid, 15)
-    # Graceful handlers finish the current page/lane step; a clone-lane
-    # `git clone` subprocess alone can run to its 300s timeout (observed
-    # live 2026-12-10: walker ignored the 90s grace inside a clone).
-    # Wait up to ~6 min before declaring the restart failed.
     for _ in range(72):
         try:
             os.kill(pid, 0)
