@@ -233,6 +233,15 @@ def collect_local_repo(graph, path, label: str, source: str = "", header_sweep: 
             for fpath, email in _git_header_grep(path):
                 if "noreply.github.com" in email:
                     continue
+                # same noise guard as commit mining: header sweeps harvest
+                # demo fixtures (example.com/test/org addresses in test data)
+                dom = email.partition("@")[2].lower()
+                if dom in {"example.com", "example.test", "example.org", "example.net", "acme.com"}:
+                    stats["noise_skipped"] += 1
+                    continue
+                if not _on_seed(email):
+                    stats["noise_skipped"] += 1
+                    continue
                 graph.add_edge("repo", label, "contains_email", "email", email, f"{label}:{fpath}")
                 stats["header_emails"] += 1
         except Exception as e:  # noqa: BLE001
