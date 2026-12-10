@@ -41,6 +41,7 @@ from ..intel import github as github_intel
 from ..intel import hn as hn_intel
 from ..intel import registries as registry_intel
 from ..intel import graphwalk
+from .scheduler import is_junk_email, prioritise, reorganise
 
 log = logging.getLogger(__name__)
 
@@ -64,7 +65,8 @@ class DomainSummary:
 
 class Crawler:
     def __init__(self, cfg: CrawlConfig, stop_event: threading.Event | None = None,
-                 cc_seed_urls: dict[str, list[str]] | None = None):
+                 cc_seed_urls: dict[str, list[str]] | None = None,
+                 seed_domains: set[str] | None = None):
         self.cfg = cfg
         self.cfg.ensure_dirs()
         self.stop_event = stop_event or threading.Event()
@@ -72,6 +74,9 @@ class Crawler:
         self.frontier = Frontier(cfg.out_path(cfg.db_name))
         self.robots = RobotsCache(cfg.user_agent)
         self.cc_seed_urls = cc_seed_urls or {}
+        # registrable seed set for noise scoping (populated by crawl_domains)
+        self.seed_domains: set[str] = {d.lower().removeprefix("www.") for d in (seed_domains or set())}
+        self._noise_skipped = 0
         self.graph = GraphDB(cfg.out_path(cfg.graph_name)) if cfg.use_graph else None
         self._priority_re = re.compile(cfg.follow_priority_re, re.I)
         self._results_fh = open(cfg.out_path(cfg.results_name), "a", encoding="utf-8")
@@ -232,8 +237,17 @@ class Crawler:
                     if prev is None or rank[e.kind] < rank.get(prev, 9):
                         summary.emails[e.email] = e.kind
                 # graph deposit: page -> email edges + GitHub orgs seen in links
+                # Page deposits are already scoped by the crawl target (a
+                # freemail printed on the seed company's own site is a lead),
+                # so only junk is dropped here. The noise guard for
+                # third-party intel (GitHub/registries) lives in those
+                # collectors via seed_domains, and reorganise() prunes any
+                # github/npm-only residue each cycle.
                 if self.graph is not None:
                     for e in extraction.emails:
+                        if is_junk_email(e.email):
+                            self._noise_skipped += 1
+                            continue
                         try:
                             self.graph.add_edge("page", final_url, "found_on", "email", e.email, final_url)
                         except Exception as exc:  # noqa: BLE001 - graph must never break crawling
@@ -314,7 +328,8 @@ class Crawler:
             for org in sorted(gh_orgs)[:3]:
                 seen_orgs.add(org.lower())
                 # only true orgs: collecting a personal account pulls their whole fork-world (noise)
-                guarded(f"github:{org}", lambda o=org: github_intel.collect_org_mode(g, o, mode=self.cfg.github_mode)
+                guarded(f"github:{org}", lambda o=org: github_intel.collect_org_mode(
+                            g, o, mode=self.cfg.github_mode, seed_domains=self.seed_domains)
                         if github_intel.is_org(o) else {"skipped": "not_an_org"})
             if self.cfg.graph_expand_depth > 0:
                 def _expand():
@@ -323,7 +338,8 @@ class Crawler:
                         depth=self.cfg.graph_expand_depth, cap=self.cfg.graph_expand_cap)
                     for org in hints["github_orgs"][:5]:
                         if org.lower() not in seen_orgs and github_intel.is_org(org):
-                            github_intel.collect_org_mode(g, org, mode=self.cfg.github_mode)
+                            github_intel.collect_org_mode(g, org, mode=self.cfg.github_mode,
+                                                          seed_domains=self.seed_domains)
                 guarded("graphwalk", _expand)
 
     def _queue_browser(self, domain: str, url: str, reason: str) -> None:
@@ -334,8 +350,12 @@ class Crawler:
     # -- run --------------------------------------------------------------
     def crawl_domains(self, domains: list[str], show_progress: bool = True) -> list[DomainSummary]:
         self.frontier.register_domains(domains)
+        if not self.seed_domains:
+            self.seed_domains = {d.lower().split(":")[0].removeprefix("www.") for d in domains}
         todo = [d for d in domains if not self.frontier.is_done(d)]
-        log.info("crawling %d/%d domains (%d already done)", len(todo), len(domains), len(domains) - len(todo))
+        # forward-search priority: graph-connected/yielding domains first
+        todo = prioritise(todo, self.graph, self.seed_domains)
+        log.info("crawling %d/%d domains (%d already done, prioritised)", len(todo), len(domains), len(domains) - len(todo))
         summaries: list[DomainSummary] = []
         progress = None
         if show_progress:
@@ -370,6 +390,13 @@ class Crawler:
                     log.warning("FALLBACK retry also failed %s: %s", d, e)
         if progress:
             progress.close()
-        log.info("crawl_domains complete: %d summaries, %d with emails",
-                 len(summaries), sum(1 for s in summaries if s.emails))
+        log.info("crawl_domains complete: %d summaries, %d with emails (noise_skipped=%d)",
+                 len(summaries), sum(1 for s in summaries if s.emails), self._noise_skipped)
+        if self.graph is not None and self.cfg.reorganise_each_cycle and not self._stopped():
+            try:
+                report = reorganise(self.graph, self.seed_domains, self.cfg.out_dir)
+                log.info("reorganise after cycle: removed_junk=%d reclassified=%d",
+                         report.get("removed_junk_emails", 0), report.get("reclassified", 0))
+            except Exception as e:  # noqa: BLE001 - reorganisation must never kill the run
+                log.warning("reorganise failed (continuing): %s", e)
         return summaries

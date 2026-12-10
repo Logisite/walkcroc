@@ -60,9 +60,17 @@ def _person_from_user(graph, user: dict, source: str) -> str | None:
 
 def collect_repo(graph, owner: str, repo: str, source: str = "",
                  commit_pages: int = 2, contributors_limit: int = 30,
-                 delay: float = 0.4) -> dict:
+                 delay: float = 0.4, seed_domains: set[str] | None = None) -> dict:
+    """Deposit contributors/commit emails. If seed_domains given, emails
+    off-seed are counted as noise_skipped and NOT deposited (the noise
+    guard lives here, not just in the engine's page deposits)."""
     """Deposit repo, contributors, and commit-author emails. Returns stats."""
-    stats = {"repo": f"{owner}/{repo}", "contributors": 0, "commit_emails": 0, "errors": []}
+    stats = {"repo": f"{owner}/{repo}", "contributors": 0, "commit_emails": 0, "noise_skipped": 0, "errors": []}
+    def _on_seed(email: str) -> bool:
+        if not seed_domains:
+            return True
+        dom = email.partition("@")[2].lower()
+        return any(dom == s or dom.endswith("." + s) for s in seed_domains)
     repo_label = f"github:{owner}/{repo}"
     graph.upsert_node("repo", repo_label, {"owner": owner, "name": repo})
     graph.add_edge("account", f"github:{owner}", "has_repo", "repo", repo_label, source)
@@ -111,6 +119,9 @@ def collect_repo(graph, owner: str, repo: str, source: str = "",
             if key in seen:
                 continue
             seen.add(key)
+            if not _on_seed(email):
+                stats["noise_skipped"] += 1
+                continue
             person_name = name or c.get("author", {}).get("login", email)
             graph.add_edge("person", person_name, "authored_commit", "repo", repo_label,
                            f"https://github.com/{owner}/{repo}/commit/{c.get('sha','')}")
@@ -121,7 +132,7 @@ def collect_repo(graph, owner: str, repo: str, source: str = "",
 
 
 def collect_org(graph, org: str, source: str = "", max_repos: int = 10,
-                commit_pages: int = 2, delay: float = 0.4) -> dict:
+                commit_pages: int = 2, delay: float = 0.4, seed_domains=None) -> dict:
     """Deposit org, its top repos (by stars), each repo's people/emails."""
     stats = {"org": org, "repos": [], "errors": []}
     graph.upsert_node("account", f"github:{org}", {"platform": "github", "role": "org"})
@@ -137,7 +148,7 @@ def collect_org(graph, org: str, source: str = "", max_repos: int = 10,
         if not name:
             continue
         st = collect_repo(graph, org, name, source=source or f"https://github.com/{org}",
-                          commit_pages=commit_pages, delay=delay)
+                          commit_pages=commit_pages, delay=delay, seed_domains=seed_domains)
         stats["repos"].append(st)
     return stats
 
@@ -187,7 +198,7 @@ def _git_header_grep(path, timeout: int = 180):
     return hits
 
 
-def collect_local_repo(graph, path, label: str, source: str = "", header_sweep: bool = False) -> dict:
+def collect_local_repo(graph, path, label: str, source: str = "", header_sweep: bool = False, seed_domains=None) -> dict:
     """Mine a LOCAL git checkout: commit authors + optional header sweep.
 
     No GitHub API calls at all — this is the clone-first route that
@@ -195,7 +206,12 @@ def collect_local_repo(graph, path, label: str, source: str = "", header_sweep: 
     scanned, so older personal addresses buried under name variants
     (the suchintansingh@ / sammy.sidhu@ pattern) are found too.
     """
-    stats = {"repo": label, "commit_emails": 0, "header_emails": 0, "errors": []}
+    stats = {"repo": label, "commit_emails": 0, "header_emails": 0, "noise_skipped": 0, "errors": []}
+    def _on_seed(email: str) -> bool:
+        if not seed_domains:
+            return True
+        dom = email.partition("@")[2].lower()
+        return any(dom == s or dom.endswith("." + s) for s in seed_domains)
     graph.upsert_node("repo", label, {})
     try:
         authors = _git_log_authors(path)
@@ -204,6 +220,9 @@ def collect_local_repo(graph, path, label: str, source: str = "", header_sweep: 
         return stats
     for (name, email), n in authors.items():
         if not email or "noreply.github.com" in email:
+            continue
+        if not _on_seed(email):
+            stats["noise_skipped"] += 1
             continue
         person = name or email.split("@")[0]
         graph.add_edge("person", person, "authored_commit", "repo", label, source or str(path))
@@ -222,7 +241,7 @@ def collect_local_repo(graph, path, label: str, source: str = "", header_sweep: 
 
 
 def collect_repo_clone(graph, owner: str, repo: str, cleanup: bool = True,
-                       header_sweep: bool = False) -> dict:
+                       header_sweep: bool = False, seed_domains=None) -> dict:
     """Clone one public repo (blobless for log mining) and mine it locally."""
     import shutil
     import subprocess
@@ -243,14 +262,14 @@ def collect_repo_clone(graph, owner: str, repo: str, cleanup: bool = True,
         if r.returncode != 0:
             return {"repo": label, "errors": [f"clone failed rc={r.returncode} {(r.stderr or '')[:160]}"]}
         return collect_local_repo(graph, dest, label, source=f"https://github.com/{owner}/{repo}",
-                                  header_sweep=header_sweep)
+                                  header_sweep=header_sweep, seed_domains=seed_domains)
     finally:
         if cleanup:
             shutil.rmtree(base, ignore_errors=True)
 
 
 def collect_org_clone(graph, org: str, max_repos: int = 5, cleanup: bool = True,
-                      header_sweep: bool = False) -> dict:
+                      header_sweep: bool = False, seed_domains=None) -> dict:
     """ONE GitHub API call (repo listing), then clone-mining per repo.
 
     This is the anti-hammering path: commit emails come from local
@@ -268,7 +287,7 @@ def collect_org_clone(graph, org: str, max_repos: int = 5, cleanup: bool = True,
         name = r.get("name")
         if name:
             stats["repos"].append(collect_repo_clone(graph, org, name, cleanup=cleanup,
-                                                      header_sweep=header_sweep))
+                                                      header_sweep=header_sweep, seed_domains=seed_domains))
     return stats
 
 
@@ -288,11 +307,14 @@ def collect_org_mode(graph, org: str, mode: str = "api", **kwargs) -> dict:
     """Dispatch by mode: 'api' | 'clone' | 'both'. Both deposit into one graph."""
     out: dict = {"org": org, "mode": mode}
     if mode in ("api", "both"):
-        out["api"] = collect_org(graph, org, **{k: v for k, v in kwargs.items()
-                                                if k in ("max_repos", "commit_pages", "delay")})
+        out["api"] = collect_org(graph, org, seed_domains=kwargs.get("seed_domains"),
+                                 **{k: v for k, v in kwargs.items()
+                                    if k in ("max_repos", "commit_pages", "delay")})
     if mode in ("clone", "both"):
-        out["clone"] = collect_org_clone(graph, org, **{k: v for k, v in kwargs.items()
-                                                        if k in ("max_repos", "cleanup", "header_sweep")})
+        sd = kwargs.get("seed_domains")
+        out["clone"] = collect_org_clone(graph, org, seed_domains=sd,
+                                         **{k: v for k, v in kwargs.items()
+                                            if k in ("max_repos", "cleanup", "header_sweep")})
     return out
 
 

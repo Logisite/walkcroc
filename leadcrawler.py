@@ -1,29 +1,23 @@
 #!/usr/bin/env python3
-"""leadcrawler — single-file module (generated from src/leadcrawler; package is source of truth)."""
+"""leadcrawler — single-file module (generated from src/leadcrawler by build_singlefile.py; package is source of truth)."""
 from __future__ import annotations
-import argparse, hashlib, heapq, html as html_lib, json, logging, random, re, signal, sqlite3, sys, threading, time, urllib.parse, urllib.request, xml.etree.ElementTree as ET
-from collections import Counter
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from pathlib import Path
-from urllib.parse import unquote, urljoin, urlparse
-try:
-    import httpx
-except Exception:
-    httpx = None
-try:
-    from bs4 import BeautifulSoup
-except Exception:
-    BeautifulSoup = None
-try:
-    from protego import Protego
-except Exception:
-    Protego = None
+import types as _types
 
 # ======================================================================
 # SECTION: core/config.py
 # ======================================================================
+
+"""Configuration for the internship lead crawler.
+
+All tunables live here so worker behaviour can be changed in one place:
+concurrency, per-domain pacing, page/depth caps, retry policy, output
+locations, and the polite-crawl defaults (robots respect, no proxy).
+
+The crawler deliberately has **no proxy support enabled by default**: the
+fleet runs with direct egress. A proxy URL may be supplied explicitly,
+but nothing in this codebase routes through the local proxy from
+Movement 16 unless the operator asks for it.
+"""
 
 import os
 from dataclasses import dataclass, field
@@ -76,8 +70,13 @@ class CrawlConfig:
 
     # --- intel modules + graph store (opt-in per run via CLI flags) ---
     use_graph: bool = True
+    scope_intel_to_seeds: bool = True    # drop intel deposits whose email domain is off-seed (noise guard)
+    reorganise_each_cycle: bool = True   # junk-sweep + reclassify + prune after every cycle
     graph_name: str = "graph.db"
     intel_github: bool = False
+    clone_lane: bool = False             # full-clone mining lane (inside mega, not a separate script)
+    deep_lane: bool = True               # Camoufox deep walks inside mega (former deep_crawler)
+    deep_max_pages: int = 15             # per-domain page cap for the deep lane
     intel_registries: bool = False
     intel_dns: bool = False
     intel_hn: bool = False
@@ -158,6 +157,16 @@ def load_config_from_env() -> CrawlConfig:
 # ======================================================================
 # SECTION: core/models.py
 # ======================================================================
+
+"""Pydantic boundary models for the crawler.
+
+Config, fetch results, extraction output, and JSONL page records are
+validated/serialised through these models so bad values fail loudly at
+the edge instead of corrupting the graph or the append-only logs.
+Engine internals keep using plain dataclasses/dicts for speed; these
+models are the contracts at I/O boundaries (CLI -> config, fetcher ->
+engine, engine -> results.jsonl).
+"""
 
 from pathlib import Path
 
@@ -245,6 +254,14 @@ class CrawlSettings(BaseModel):
 # ======================================================================
 # SECTION: fetch/robots.py
 # ======================================================================
+
+"""robots.txt handling via protego (with a tiny pure-python fallback).
+
+We respect robots.txt by default: `CrawlConfig.respect_robots` gates every
+fetch in the engine. Parse failures never crash a crawl — an unreadable
+robots.txt is treated as "allow all" but recorded in the page results so
+the operator can see it happened.
+"""
 
 import logging
 import threading
@@ -345,6 +362,23 @@ class RobotsCache:
 # ======================================================================
 # SECTION: parse/extract.py
 # ======================================================================
+
+"""Email extraction and classification from fetched pages.
+
+Pipeline per page:
+  1. BeautifulSoup parse (lxml if available, else html.parser)
+  2. visible text + mailto: hrefs + Cloudflare data-cfemail attributes
+  3. de-obfuscation pass ([at]/[dot]/spaced forms) on the text
+  4. regex harvest, lower-cased dedupe
+  5. classification per address: personal / generic / personal_freemail /
+     third_party / placeholder, with a context snippet for audit
+
+Classification rules encode the project policy: named-person mailboxes at
+the crawled domain (or a known freemail) are leads; functional boxes are
+generic; addresses belonging to other organisations (testimonials, demo
+content, customer logos) are third-party and never filed against the
+crawled company.
+"""
 
 import html as html_lib
 import re
@@ -503,6 +537,19 @@ def registrable_match(email_domain: str, crawl_domain: str) -> bool:
 # SECTION: fetch/fetcher.py
 # ======================================================================
 
+"""HTTP fetching with httpx: per-thread clients, size caps, polite retries.
+
+Design notes:
+- One httpx.Client per worker thread (thread-local), connection limits set
+  to 1 per origin so a thread never hammers a single site.
+- Responses are stream-read with a hard byte cap; oversized bodies are
+  truncated and flagged instead of being buffered whole.
+- 429/502/503/504 and transport errors retry with exponential backoff,
+  honouring Retry-After (capped). Other 4xx fail fast.
+- No proxy by default (direct egress). `proxy_url` config is plumbed
+  through httpx's proxy= so an operator *can* opt in explicitly.
+"""
+
 import logging
 import random
 import threading
@@ -619,6 +666,14 @@ class Fetcher:
 # SECTION: store/frontier.py
 # ======================================================================
 
+"""SQLite frontier: resume state, URL dedupe, domain bookkeeping.
+
+The append-only JSONL results file is the source of truth for *emails*;
+this DB is the source of truth for *what has already been crawled* so a
+restarted or continuous run never redoes finished domains. WAL mode +
+one connection guarded by a lock (worker threads share it safely).
+"""
+
 import hashlib
 import sqlite3
 import threading
@@ -730,6 +785,24 @@ class Frontier:
 # ======================================================================
 # SECTION: store/graphdb.py
 # ======================================================================
+
+"""Graph store: people / companies / domains / repos / accounts / emails.
+
+SQLite-backed node+edge graph (WAL, thread-safe via a lock). Nodes are
+keyed by (type, normalised label) so the same person discovered via
+GitHub, npm, and a homepage collapses into one node; edges carry the
+provenance (source URL/API, timestamp) of every relationship claim.
+
+Node types:  person | company | domain | repo | account | email | page
+Edge types:  authored_commit | contributor_to | maintainer_of |
+             member_of | works_at | owns_domain | publishes_package |
+             found_on | reports_to | same_as_candidate | mentions
+
+The graph is the integration point for every intel module: HTTP crawl,
+GitHub, registries, DNS, HN, and archives all deposit here, and
+relationship walking (graphwalk) traverses edges to discover new
+people/companies/repos that no single source listed directly.
+"""
 
 import json
 import sqlite3
@@ -893,6 +966,14 @@ class GraphDB:
 # SECTION: fetch/sitemap.py
 # ======================================================================
 
+"""Sitemap discovery: /sitemap.xml + sitemapindex recursion.
+
+Sitemaps are the single highest-density page list a site publishes.
+The engine seeds its BFS queue from sitemap URLs (priority-filtered)
+before following homepage links, so about/team/contact pages buried
+three clicks deep still get crawled within the page budget.
+"""
+
 import logging
 import xml.etree.ElementTree as ET
 from urllib.parse import urlparse
@@ -953,6 +1034,18 @@ def discover_sitemap_urls(origin: str, fetch_text, max_children: int = 12, max_t
 # ======================================================================
 # SECTION: intel/seeds.py
 # ======================================================================
+
+"""Seed discovery: where crawl targets come from (never hardcoded lists).
+
+Sources, in order of trust:
+  1. Project lead files (`leads/enriched/*.md` website column + HN emails file)
+  2. crt.sh certificate-transparency subdomains (registrable mapping)
+  3. Common Crawl index (already-crawled URLs per domain as page seeds)
+
+Everything is parsed from files/APIs at runtime — add a lead to the
+Markdown tables and the next cycle picks it up automatically. That is
+what makes continuous mode useful: the seed set grows as research does.
+"""
 
 import json
 import logging
@@ -1113,9 +1206,30 @@ def commoncrawl_seed_urls(domain: str, index: str | None = None, limit: int = 60
             break
     return seen
 
+seedlib = _types.SimpleNamespace(_registrable=_registrable, domains_from_markdown_tables=domains_from_markdown_tables, domains_from_hn_emails=domains_from_hn_emails, discovered_domains=discovered_domains, project_domains=project_domains, _get_json=_get_json, crtsh_expand=crtsh_expand, commoncrawl_latest_index=commoncrawl_latest_index, commoncrawl_seed_urls=commoncrawl_seed_urls)  # single-file shim for intel/seeds.py
+
 # ======================================================================
 # SECTION: intel/github.py
 # ======================================================================
+
+"""GitHub intelligence: orgs → repos → contributors → commit-author emails.
+
+This is the codified version of the manual GitHub passes (API queries +
+full-history clone mining). Unauthenticated GitHub API allows ~60 req/hr
+per IP, so calls are bounded and every failure is recorded, not fatal:
+
+- org members endpoint is often empty for public orgs → contributors and
+  commit authors are the reliable people source.
+- Commit author emails: recent commits on active repos are heavily
+  noreply-masked; older commits frequently carry real addresses. We scan
+  the first pages of recent history (configurable) and keep every
+  non-noreply author email found, with the commit count as evidence.
+
+Graph deposits: account(github:org) -has_repo-> repo node;
+person -contributor_to/authored_commit-> repo; person -has_account->
+account(github:login); person -has_email-> email; person -works_at->
+company (from profile company field); account -blog-> domain.
+"""
 
 import json
 import logging
@@ -1159,9 +1273,17 @@ def _person_from_user(graph, user: dict, source: str) -> str | None:
 
 def collect_repo(graph, owner: str, repo: str, source: str = "",
                  commit_pages: int = 2, contributors_limit: int = 30,
-                 delay: float = 0.4) -> dict:
+                 delay: float = 0.4, seed_domains: set[str] | None = None) -> dict:
+    """Deposit contributors/commit emails. If seed_domains given, emails
+    off-seed are counted as noise_skipped and NOT deposited (the noise
+    guard lives here, not just in the engine's page deposits)."""
     """Deposit repo, contributors, and commit-author emails. Returns stats."""
-    stats = {"repo": f"{owner}/{repo}", "contributors": 0, "commit_emails": 0, "errors": []}
+    stats = {"repo": f"{owner}/{repo}", "contributors": 0, "commit_emails": 0, "noise_skipped": 0, "errors": []}
+    def _on_seed(email: str) -> bool:
+        if not seed_domains:
+            return True
+        dom = email.partition("@")[2].lower()
+        return any(dom == s or dom.endswith("." + s) for s in seed_domains)
     repo_label = f"github:{owner}/{repo}"
     graph.upsert_node("repo", repo_label, {"owner": owner, "name": repo})
     graph.add_edge("account", f"github:{owner}", "has_repo", "repo", repo_label, source)
@@ -1210,6 +1332,9 @@ def collect_repo(graph, owner: str, repo: str, source: str = "",
             if key in seen:
                 continue
             seen.add(key)
+            if not _on_seed(email):
+                stats["noise_skipped"] += 1
+                continue
             person_name = name or c.get("author", {}).get("login", email)
             graph.add_edge("person", person_name, "authored_commit", "repo", repo_label,
                            f"https://github.com/{owner}/{repo}/commit/{c.get('sha','')}")
@@ -1220,7 +1345,7 @@ def collect_repo(graph, owner: str, repo: str, source: str = "",
 
 
 def collect_org(graph, org: str, source: str = "", max_repos: int = 10,
-                commit_pages: int = 2, delay: float = 0.4) -> dict:
+                commit_pages: int = 2, delay: float = 0.4, seed_domains=None) -> dict:
     """Deposit org, its top repos (by stars), each repo's people/emails."""
     stats = {"org": org, "repos": [], "errors": []}
     graph.upsert_node("account", f"github:{org}", {"platform": "github", "role": "org"})
@@ -1236,7 +1361,7 @@ def collect_org(graph, org: str, source: str = "", max_repos: int = 10,
         if not name:
             continue
         st = collect_repo(graph, org, name, source=source or f"https://github.com/{org}",
-                          commit_pages=commit_pages, delay=delay)
+                          commit_pages=commit_pages, delay=delay, seed_domains=seed_domains)
         stats["repos"].append(st)
     return stats
 
@@ -1286,7 +1411,7 @@ def _git_header_grep(path, timeout: int = 180):
     return hits
 
 
-def collect_local_repo(graph, path, label: str, source: str = "", header_sweep: bool = False) -> dict:
+def collect_local_repo(graph, path, label: str, source: str = "", header_sweep: bool = False, seed_domains=None) -> dict:
     """Mine a LOCAL git checkout: commit authors + optional header sweep.
 
     No GitHub API calls at all — this is the clone-first route that
@@ -1294,7 +1419,12 @@ def collect_local_repo(graph, path, label: str, source: str = "", header_sweep: 
     scanned, so older personal addresses buried under name variants
     (the suchintansingh@ / sammy.sidhu@ pattern) are found too.
     """
-    stats = {"repo": label, "commit_emails": 0, "header_emails": 0, "errors": []}
+    stats = {"repo": label, "commit_emails": 0, "header_emails": 0, "noise_skipped": 0, "errors": []}
+    def _on_seed(email: str) -> bool:
+        if not seed_domains:
+            return True
+        dom = email.partition("@")[2].lower()
+        return any(dom == s or dom.endswith("." + s) for s in seed_domains)
     graph.upsert_node("repo", label, {})
     try:
         authors = _git_log_authors(path)
@@ -1303,6 +1433,9 @@ def collect_local_repo(graph, path, label: str, source: str = "", header_sweep: 
         return stats
     for (name, email), n in authors.items():
         if not email or "noreply.github.com" in email:
+            continue
+        if not _on_seed(email):
+            stats["noise_skipped"] += 1
             continue
         person = name or email.split("@")[0]
         graph.add_edge("person", person, "authored_commit", "repo", label, source or str(path))
@@ -1321,7 +1454,7 @@ def collect_local_repo(graph, path, label: str, source: str = "", header_sweep: 
 
 
 def collect_repo_clone(graph, owner: str, repo: str, cleanup: bool = True,
-                       header_sweep: bool = False) -> dict:
+                       header_sweep: bool = False, seed_domains=None) -> dict:
     """Clone one public repo (blobless for log mining) and mine it locally."""
     import shutil
     import subprocess
@@ -1342,14 +1475,14 @@ def collect_repo_clone(graph, owner: str, repo: str, cleanup: bool = True,
         if r.returncode != 0:
             return {"repo": label, "errors": [f"clone failed rc={r.returncode} {(r.stderr or '')[:160]}"]}
         return collect_local_repo(graph, dest, label, source=f"https://github.com/{owner}/{repo}",
-                                  header_sweep=header_sweep)
+                                  header_sweep=header_sweep, seed_domains=seed_domains)
     finally:
         if cleanup:
             shutil.rmtree(base, ignore_errors=True)
 
 
 def collect_org_clone(graph, org: str, max_repos: int = 5, cleanup: bool = True,
-                      header_sweep: bool = False) -> dict:
+                      header_sweep: bool = False, seed_domains=None) -> dict:
     """ONE GitHub API call (repo listing), then clone-mining per repo.
 
     This is the anti-hammering path: commit emails come from local
@@ -1367,7 +1500,7 @@ def collect_org_clone(graph, org: str, max_repos: int = 5, cleanup: bool = True,
         name = r.get("name")
         if name:
             stats["repos"].append(collect_repo_clone(graph, org, name, cleanup=cleanup,
-                                                      header_sweep=header_sweep))
+                                                      header_sweep=header_sweep, seed_domains=seed_domains))
     return stats
 
 
@@ -1387,11 +1520,14 @@ def collect_org_mode(graph, org: str, mode: str = "api", **kwargs) -> dict:
     """Dispatch by mode: 'api' | 'clone' | 'both'. Both deposit into one graph."""
     out: dict = {"org": org, "mode": mode}
     if mode in ("api", "both"):
-        out["api"] = collect_org(graph, org, **{k: v for k, v in kwargs.items()
-                                                if k in ("max_repos", "commit_pages", "delay")})
+        out["api"] = collect_org(graph, org, seed_domains=kwargs.get("seed_domains"),
+                                 **{k: v for k, v in kwargs.items()
+                                    if k in ("max_repos", "commit_pages", "delay")})
     if mode in ("clone", "both"):
-        out["clone"] = collect_org_clone(graph, org, **{k: v for k, v in kwargs.items()
-                                                        if k in ("max_repos", "cleanup", "header_sweep")})
+        sd = kwargs.get("seed_domains")
+        out["clone"] = collect_org_clone(graph, org, seed_domains=sd,
+                                         **{k: v for k, v in kwargs.items()
+                                            if k in ("max_repos", "cleanup", "header_sweep")})
     return out
 
 
@@ -1405,9 +1541,21 @@ def orgs_from_links(links: list[str]) -> list[str]:
                 out.append(m.group(1))
     return out
 
+github_intel = _types.SimpleNamespace(_api=_api, _person_from_user=_person_from_user, collect_repo=collect_repo, collect_org=collect_org, collect_user=collect_user, _git_log_authors=_git_log_authors, _git_header_grep=_git_header_grep, collect_local_repo=collect_local_repo, collect_repo_clone=collect_repo_clone, collect_org_clone=collect_org_clone, account_type=account_type, is_org=is_org, collect_org_mode=collect_org_mode, orgs_from_links=orgs_from_links)  # single-file shim for intel/github.py
+
 # ======================================================================
 # SECTION: intel/registries.py
 # ======================================================================
+
+"""Package-registry intelligence: npm + PyPI maintainer emails.
+
+Maintainer identities are public registry metadata by design, and they
+leak exactly the addresses lead-gen needs (found in practice:
+Skyvern's npm maintainers, Spur's Brindha via @spurtest/cli, Jay's
+company address via PyPI daft). Both registries are queried over their
+public JSON APIs; results deposit into the graph as
+person -maintainer_of-> package(npm:/pypi:) and person -has_email-> email.
+"""
 
 import json
 import logging
@@ -1434,7 +1582,7 @@ def _deposit_maintainer(graph, name: str, email: str, pkg_label: str, source: st
     graph.add_edge("person", person, "maintainer_of", "repo", pkg_label, source)
 
 
-def npm_search(graph, query: str, size: int = 10) -> dict:
+def npm_search(graph, query: str, size: int = 10, seed_domains=None) -> dict:
     """Search npm by text; deposit maintainers of the top packages."""
     stats = {"query": query, "packages": 0, "maintainers": 0, "errors": []}
     try:
@@ -1455,13 +1603,18 @@ def npm_search(graph, query: str, size: int = 10) -> dict:
         for m in pkg.get("maintainers", []) or []:
             email = m.get("email") or ""
             if email:
+                if seed_domains:
+                    dom = email.partition("@")[2].lower()
+                    if not any(dom == s or dom.endswith("." + s) for s in seed_domains):
+                        stats["noise_skipped"] = stats.get("noise_skipped", 0) + 1
+                        continue
                 _deposit_maintainer(graph, m.get("name") or "", email, label,
                                     f"https://www.npmjs.com/package/{name}")
                 stats["maintainers"] += 1
     return stats
 
 
-def pypi_project(graph, project: str) -> dict:
+def pypi_project(graph, project: str, seed_domains=None) -> dict:
     """Deposit maintainers from PyPI JSON metadata for one project."""
     stats = {"project": project, "maintainers": 0, "errors": []}
     try:
@@ -1480,6 +1633,11 @@ def pypi_project(graph, project: str) -> dict:
             for e in _EMAIL_RE.findall(email or ""):
                 if e.lower() in seen:
                     continue
+                if seed_domains:
+                    dom = e.partition("@")[2].lower()
+                    if not any(dom == s or dom.endswith("." + s) for s in seed_domains):
+                        stats["noise_skipped"] = stats.get("noise_skipped", 0) + 1
+                        continue
                 seen.add(e.lower())
                 _deposit_maintainer(graph, (name or "").strip(), e, label,
                                     f"https://pypi.org/project/{project}/")
@@ -1491,7 +1649,7 @@ def collect_for_domain(graph, domain: str, package_hints: list[str] | None = Non
     """npm search by domain/company token + PyPI for hinted project names."""
     stats = {"domain": domain, "npm": [], "pypi": []}
     token = domain.split(".")[0]
-    stats["npm"].append(npm_search(graph, token))
+    stats["npm"].append(npm_search(graph, token, seed_domains={domain} if domain else None))
     for proj in (package_hints or []):
         # hint may be "npm:<name>" or "pypi:<name>" or a bare project name
         if proj.startswith("pypi:"):
@@ -1502,9 +1660,20 @@ def collect_for_domain(graph, domain: str, package_hints: list[str] | None = Non
             stats["pypi"].append(pypi_project(graph, proj))
     return stats
 
+registry_intel = _types.SimpleNamespace(_get=_get, _deposit_maintainer=_deposit_maintainer, npm_search=npm_search, pypi_project=pypi_project, collect_for_domain=collect_for_domain)  # single-file shim for intel/registries.py
+
 # ======================================================================
 # SECTION: intel/dns.py
 # ======================================================================
+
+"""DNS intelligence via Google DNS-over-HTTPS JSON API.
+
+The gold here is the DMARC record: `rua=mailto:<mailbox>` is a public,
+machine-readable pointer to a real mailbox — at Kastle it names the CTO
+(nitish@kastle.ai). MX/SPF reveal mail infrastructure (provider intel
+that corroborates company identity); verification TXT strings are
+recorded as props, never treated as contact addresses.
+"""
 
 import json
 import re
@@ -1550,9 +1719,27 @@ def collect_domain(graph, domain: str) -> dict:
         stats["errors"].append(f"mx: {type(e).__name__}")
     return stats
 
+dns_intel = _types.SimpleNamespace(_resolve=_resolve, collect_domain=collect_domain)  # single-file shim for intel/dns.py
+
 # ======================================================================
 # SECTION: intel/hn.py
 # ======================================================================
+
+"""Hacker News intelligence via the Algolia HN API.
+
+Three entry points, all depositing account(person) -has_email-> email
+edges with the comment URL as provenance:
+
+- by_name:      comments mentioning a person/company name
+- by_domain:    comments containing @<domain> (finds colleagues' posts
+                that name-search misses)
+- by_username:  a HN user's own comments (author filter via query)
+
+Algolia indexes full comment text, so an email printed in a 2019
+comment is still here — HN is an inadvertent permanent email archive
+for its power users, which is exactly how Suchintan's company address
+was corroborated.
+"""
 
 import json
 import re
@@ -1608,9 +1795,27 @@ def search_by_username(graph, username: str, hits: int = 40) -> dict:
     except Exception as e:  # noqa: BLE001
         return {"query": q, "emails": 0, "errors": [type(e).__name__]}
 
+hn_intel = _types.SimpleNamespace(_search=_search, _deposit_hits=_deposit_hits, search_by_name=search_by_name, search_by_domain=search_by_domain, search_by_username=search_by_username)  # single-file shim for intel/hn.py
+
 # ======================================================================
 # SECTION: intel/archive.py
 # ======================================================================
+
+"""Archive intelligence: Wayback CDX + Common Crawl index deposits.
+
+Both archives preserve pages (and emails) that live sites have deleted.
+Recorded reality from this project: archive.org rate-limits hard from
+cloud IPs (CDX 503s, snapshot 429s, browser goto timeouts even through
+a rotated egress). This module therefore:
+
+- treats every archive error as data (recorded in stats, never fatal),
+- deposits page nodes + archived_at edges for whatever it can list,
+- leaves content extraction to the fetcher/browser layer (snapshot
+  bodies are fetched by the engine when a URL is actually crawled).
+
+Common Crawl side reuses seeds.commoncrawl_seed_urls (index query only;
+WARC payload fetching stays in the CC hunt scripts, not the hot path).
+"""
 
 import json
 import logging
@@ -1663,9 +1868,26 @@ def collect(graph, domain: str, include_commoncrawl: bool = True) -> dict:
             stats["errors"].append(f"commoncrawl: {type(e).__name__}")
     return stats
 
+archive_intel = _types.SimpleNamespace(wayback_snapshots=wayback_snapshots, collect=collect)  # single-file shim for intel/archive.py
+
 # ======================================================================
 # SECTION: intel/graphwalk.py
 # ======================================================================
+
+"""Relationship walking over the graph: the "walk every relationship" layer.
+
+expand() does a bounded BFS from seed nodes (domains/companies) over
+graph edges in both directions and returns *hints* for the next intel
+round: GitHub orgs to collect, person names to HN-search, domains to
+crawl. This is how one homepage email turns into a whole org chart:
+
+    domain -> repo (has_repo) -> contributor persons -> their other
+    repos -> other orgs -> more persons -> their emails...
+
+Caps are enforced by the caller (config.graph_expand_cap counts new
+nodes visited); depth defaults to 2 (seed -> neighbours -> neighbours'
+neighbours) so a single seed cannot explode into the whole graph.
+"""
 
 import logging
 
@@ -1736,9 +1958,234 @@ def expand(graph, seed_labels: list[tuple[str, str]], depth: int = 2, cap: int =
         "companies": sorted(companies),
     }
 
+graphwalk = _types.SimpleNamespace(expand=expand)  # single-file shim for intel/graphwalk.py
+
+# ======================================================================
+# SECTION: engine/scheduler.py
+# ======================================================================
+
+"""Scheduler: prioritised forward search + periodic graph reorganisation.
+
+Why this exists: unguided expansion floods the graph with fork-world
+noise (contributors at unrelated big-tech domains). The scheduler fixes
+that with three mechanisms:
+
+1. **Scoped intel** — collectors only deposit person/email edges whose
+   domain is the crawled domain, a known seed, or an org's own
+   maintainers. Everything else is counted as `noise_skipped`, never
+   written as a lead-grade node.
+2. **Priority queue** — pending domains are ordered by expected yield:
+   recent discovery first, then graph-degree (domains connected to many
+   people/repos), then alphabetical. Forward search therefore spends
+   compute where emails actually are.
+3. **Reorganise pass** — runs each cycle: junk-sweep (tokens, validation
+   mailboxes, placeholders, noreply), re-classify kinds with the current
+   wordlists, prune person nodes with no email edge, and rewrite the
+   summary. Node counts only ever go down-or-right; lead-grade counts
+   are what `stats` reports.
+"""
+
+import logging
+import re
+import time
+from pathlib import Path
+
+
+log = logging.getLogger(__name__)
+
+_JUNK_LOCAL = re.compile(r"^(\$|[0-9a-f]{24,}$|.*@.*@)")
+_VALIDATION_DOMAINS = (
+    "dmarc-reports.cloudflare.net", "easydmarc.eu", "dmarc.olemacorp.com",
+    "red.umbrella.com", "rua.easydmarc.eu", "ruf.easydmarc.eu",
+    "user.noreply.gitee.com", "users.noreply.github.com",
+)
+
+
+def is_junk_email(email: str) -> bool:
+    e = email.lower().strip()
+    if not re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", e):
+        return True
+    local, _, dom = e.partition("@")
+    if local.startswith("$") or re.fullmatch(r"[0-9a-f]{24,}", local):
+        return True
+    if any(dom == d or dom.endswith("." + d) for d in _VALIDATION_DOMAINS):
+        return True
+    if dom in {"example.com", "example.test", "example.org", "example.net", "acme.com"}:
+        return True
+    return False
+
+
+def on_target(email: str, seed_domains: set[str]) -> bool:
+    """True if the email's domain is (a subdomain of) a seed domain."""
+    dom = email.partition("@")[2].lower()
+    return any(dom == s or dom.endswith("." + s) for s in seed_domains)
+
+
+def _reclassify(email: str, seed_domains: set[str]) -> str:
+    """Kind against the seed set (not the email's own domain, which would
+    make everything 'personal'): generic wordlist -> generic, freemail ->
+    personal_freemail, on-seed -> personal, otherwise third_party."""
+    local, _, dom = email.partition("@")
+    dom = dom.lower().rstrip(".")
+    base = local.lower().split("+")[0]
+    if dom in PLACEHOLDER_DOMAINS or base in {"example", "test", "user"}:
+        return "placeholder"
+    if base in GENERIC_LOCALPARTS:
+        return "generic"
+    if dom in FREEMAIL_DOMAINS:
+        return "personal_freemail"
+    if any(dom == s or dom.endswith("." + s) for s in seed_domains):
+        return "personal"
+    return "third_party"
+
+
+def prioritise(domains: list[str], graph: GraphDB | None, seed_set: set[str]) -> list[str]:
+    """Order pending domains by expected email yield.
+
+    Score: graph degree (edges touching the domain node) is the strongest
+    cheap signal; previously-discovered domains with maintainer/
+    contributor edges rank above cold seeds. Ties break alphabetically
+    for determinism (same order every cycle unless the graph changed).
+    One pass over email nodes + one degree query, not one scan per domain.
+    """
+    if graph is None or not domains:
+        return sorted(domains)
+    wanted = {d.lower().removeprefix("www.").split(":")[0] for d in domains}
+    degree: dict[str, int] = {}
+    email_count: dict[str, int] = {}
+    try:
+        with graph._lock:
+            for label, deg in graph._conn.execute(
+                "SELECT n.label, COUNT(e.src) FROM nodes n "
+                "LEFT JOIN edges e ON e.src=n.id "
+                "WHERE n.kind='domain' GROUP BY n.id"
+            ):
+                if label in wanted:
+                    degree[label] = degree.get(label, 0) + int(deg or 0)
+            for label, deg in graph._conn.execute(
+                "SELECT n.label, COUNT(e.dst) FROM nodes n "
+                "LEFT JOIN edges e ON e.dst=n.id "
+                "WHERE n.kind='domain' GROUP BY n.id"
+            ):
+                if label in wanted:
+                    degree[label] = degree.get(label, 0) + int(deg or 0)
+            for (em,) in graph._conn.execute(
+                "SELECT label FROM nodes WHERE kind='email'"
+            ).fetchall():
+                h = em.partition("@")[2].lower()
+                if h in wanted:
+                    email_count[h] = email_count.get(h, 0) + 1
+                else:  # subdomain of a wanted domain: try each suffix of h
+                    parts = h.split(".")
+                    for i in range(1, len(parts) - 1):
+                        suffix = ".".join(parts[i:])
+                        if suffix in wanted:
+                            email_count[suffix] = email_count.get(suffix, 0) + 1
+                            break
+    except Exception as exc:  # noqa: BLE001 - prioritisation must never break a cycle
+        log.warning("prioritise degraded to alphabetical: %s", exc)
+        return sorted(domains)
+    scored = []
+    for d in domains:
+        key = d.lower().removeprefix("www.").split(":")[0]
+        score = degree.get(key, 0) + 2 * email_count.get(key, 0)
+        scored.append((-score, d))
+    scored.sort()
+    return [d for _, d in scored]
+
+
+def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict:
+    """Junk-sweep + reclassify + prune. Returns before/after counts.
+
+    Deletes: junk emails (tokens/validation/demo), person nodes with no
+    remaining email edge. Rewrites each surviving email node's `kind`
+    prop with a fresh classification against its own domain. Writes a
+    `reorg-report.json` sidecar so the pass itself is auditable.
+    """
+    import json as _json
+
+    before = graph.stats()
+    removed_emails = 0
+    pruned_noise = 0
+    reclassified = 0
+    with graph._lock:
+        # snapshot first: mutating while iterating a cursor is asking for trouble
+        rows = graph._conn.execute(
+            "SELECT id, label, props FROM nodes WHERE kind='email'"
+        ).fetchall()
+        # provenance per email: is every source github/npm? Those are the
+        # expansion-noise floods (fork-world contributors); an off-seed
+        # email with ANY other provenance (seed page, HN, registry
+        # maintainer at the seed domain, DNS) is kept.
+        sources: dict[int, list[str]] = {}
+        for dst, src in graph._conn.execute(
+            "SELECT dst, source FROM edges WHERE dst IN "
+            "(SELECT id FROM nodes WHERE kind='email')"
+        ).fetchall():
+            sources.setdefault(dst, []).append((src or "").lower())
+        seeds = {s.lower().removeprefix("www.") for s in seed_domains}
+        for nid, label, props_json in rows:
+            srcs = sources.get(nid, [])
+            noise_only = bool(srcs) and all(
+                ("github.com" in s or "npmjs.com" in s or "gitee.com" in s) for s in srcs)
+            if is_junk_email(label) or (noise_only and not on_target(label, seeds)):
+                graph._conn.execute("DELETE FROM edges WHERE dst=? OR src=?", (nid, nid))
+                graph._conn.execute("DELETE FROM nodes WHERE id=?", (nid,))
+                removed_emails += 1
+                if noise_only and not is_junk_email(label):
+                    pruned_noise += 1
+                continue
+            props = _json.loads(props_json or "{}")
+            new_kind = _reclassify(label, seeds)
+            if props.get("kind") != new_kind:
+                props["kind"] = new_kind
+                graph._conn.execute(
+                    "UPDATE nodes SET props=? WHERE id=?", (_json.dumps(props), nid))
+                reclassified += 1
+        graph._conn.execute(
+            "DELETE FROM nodes WHERE kind='person' AND id NOT IN "
+            "(SELECT src FROM edges WHERE rel='has_email')"
+        )
+        graph._conn.commit()
+    after = graph.stats()
+    report = {
+        "ts": time.time(),
+        "before": before,
+        "after": after,
+        "removed_junk_emails": removed_emails,
+        "pruned_github_npm_noise": pruned_noise,
+        "reclassified": reclassified,
+        "seed_domains": len(seed_domains),
+    }
+    try:
+        (out_dir / "reorg-report.json").write_text(_json.dumps(report, indent=1), encoding="utf-8")
+    except Exception:
+        pass
+    log.info("reorganise: removed_junk=%d reclassified=%d before=%s after=%s",
+             removed_emails, reclassified, before, after)
+    return report
+
 # ======================================================================
 # SECTION: engine/engine.py
 # ======================================================================
+
+"""Crawl engine: domain-parallel BFS over HTTP (httpx), Camoufox queue for JS.
+
+Shape of a run:
+  seeds -> frontier.register -> ThreadPoolExecutor(workers)
+    -> crawl_domain(domain) per worker thread:
+         robots -> sitemap seeds -> BFS (priority queue)
+         -> fetch -> extract -> append JSONL -> frontier.record_page
+         -> JS-empty/failed pages appended to browser_queue.jsonl
+       -> frontier.finish_domain (resume-safe)
+
+Browser fallback is intentionally decoupled: pages that need JS are
+queued to a JSONL file consumed by `browser_worker_vm.py` on the VM
+(Camoufox). The local engine never imports camoufox.
+
+Stop conditions: --max-domains cap, per-domain time budget, STOP file
+in the output dir, or SIGINT/SIGTERM via cli's stop event.
+"""
 
 import heapq
 import json
@@ -1751,6 +2198,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
+pass  # github_intel: global shim
 
 log = logging.getLogger(__name__)
 
@@ -1774,7 +2222,8 @@ class DomainSummary:
 
 class Crawler:
     def __init__(self, cfg: CrawlConfig, stop_event: threading.Event | None = None,
-                 cc_seed_urls: dict[str, list[str]] | None = None):
+                 cc_seed_urls: dict[str, list[str]] | None = None,
+                 seed_domains: set[str] | None = None):
         self.cfg = cfg
         self.cfg.ensure_dirs()
         self.stop_event = stop_event or threading.Event()
@@ -1782,6 +2231,9 @@ class Crawler:
         self.frontier = Frontier(cfg.out_path(cfg.db_name))
         self.robots = RobotsCache(cfg.user_agent)
         self.cc_seed_urls = cc_seed_urls or {}
+        # registrable seed set for noise scoping (populated by crawl_domains)
+        self.seed_domains: set[str] = {d.lower().removeprefix("www.") for d in (seed_domains or set())}
+        self._noise_skipped = 0
         self.graph = GraphDB(cfg.out_path(cfg.graph_name)) if cfg.use_graph else None
         self._priority_re = re.compile(cfg.follow_priority_re, re.I)
         self._results_fh = open(cfg.out_path(cfg.results_name), "a", encoding="utf-8")
@@ -1942,8 +2394,17 @@ class Crawler:
                     if prev is None or rank[e.kind] < rank.get(prev, 9):
                         summary.emails[e.email] = e.kind
                 # graph deposit: page -> email edges + GitHub orgs seen in links
+                # Page deposits are already scoped by the crawl target (a
+                # freemail printed on the seed company's own site is a lead),
+                # so only junk is dropped here. The noise guard for
+                # third-party intel (GitHub/registries) lives in those
+                # collectors via seed_domains, and reorganise() prunes any
+                # github/npm-only residue each cycle.
                 if self.graph is not None:
                     for e in extraction.emails:
+                        if is_junk_email(e.email):
+                            self._noise_skipped += 1
+                            continue
                         try:
                             self.graph.add_edge("page", final_url, "found_on", "email", e.email, final_url)
                         except Exception as exc:  # noqa: BLE001 - graph must never break crawling
@@ -2024,7 +2485,8 @@ class Crawler:
             for org in sorted(gh_orgs)[:3]:
                 seen_orgs.add(org.lower())
                 # only true orgs: collecting a personal account pulls their whole fork-world (noise)
-                guarded(f"github:{org}", lambda o=org: github_intel.collect_org_mode(g, o, mode=self.cfg.github_mode)
+                guarded(f"github:{org}", lambda o=org: github_intel.collect_org_mode(
+                            g, o, mode=self.cfg.github_mode, seed_domains=self.seed_domains)
                         if github_intel.is_org(o) else {"skipped": "not_an_org"})
             if self.cfg.graph_expand_depth > 0:
                 def _expand():
@@ -2033,7 +2495,8 @@ class Crawler:
                         depth=self.cfg.graph_expand_depth, cap=self.cfg.graph_expand_cap)
                     for org in hints["github_orgs"][:5]:
                         if org.lower() not in seen_orgs and github_intel.is_org(org):
-                            github_intel.collect_org_mode(g, org, mode=self.cfg.github_mode)
+                            github_intel.collect_org_mode(g, org, mode=self.cfg.github_mode,
+                                                          seed_domains=self.seed_domains)
                 guarded("graphwalk", _expand)
 
     def _queue_browser(self, domain: str, url: str, reason: str) -> None:
@@ -2044,8 +2507,12 @@ class Crawler:
     # -- run --------------------------------------------------------------
     def crawl_domains(self, domains: list[str], show_progress: bool = True) -> list[DomainSummary]:
         self.frontier.register_domains(domains)
+        if not self.seed_domains:
+            self.seed_domains = {d.lower().split(":")[0].removeprefix("www.") for d in domains}
         todo = [d for d in domains if not self.frontier.is_done(d)]
-        log.info("crawling %d/%d domains (%d already done)", len(todo), len(domains), len(domains) - len(todo))
+        # forward-search priority: graph-connected/yielding domains first
+        todo = prioritise(todo, self.graph, self.seed_domains)
+        log.info("crawling %d/%d domains (%d already done, prioritised)", len(todo), len(domains), len(domains) - len(todo))
         summaries: list[DomainSummary] = []
         progress = None
         if show_progress:
@@ -2080,13 +2547,391 @@ class Crawler:
                     log.warning("FALLBACK retry also failed %s: %s", d, e)
         if progress:
             progress.close()
-        log.info("crawl_domains complete: %d summaries, %d with emails",
-                 len(summaries), sum(1 for s in summaries if s.emails))
+        log.info("crawl_domains complete: %d summaries, %d with emails (noise_skipped=%d)",
+                 len(summaries), sum(1 for s in summaries if s.emails), self._noise_skipped)
+        if self.graph is not None and self.cfg.reorganise_each_cycle and not self._stopped():
+            try:
+                report = reorganise(self.graph, self.seed_domains, self.cfg.out_dir)
+                log.info("reorganise after cycle: removed_junk=%d reclassified=%d",
+                         report.get("removed_junk_emails", 0), report.get("reclassified", 0))
+            except Exception as e:  # noqa: BLE001 - reorganisation must never kill the run
+                log.warning("reorganise failed (continuing): %s", e)
         return summaries
+
+# ======================================================================
+# SECTION: engine/mega.py
+# ======================================================================
+
+"""Mega-crawler orchestrator: ONE crawler, two lanes, one frontier+graph.
+
+Architecture (single system, not separate crawlers):
+
+    seeds (project files / discovered TSV / crt.sh / Common Crawl)
+      -> frontier (SQLite, shared resume state)
+      -> engine (httpx lane, N workers):
+           fetch -> extract -> graph deposit -> results.jsonl
+           JS-empty/failed pages -> browser lane queue
+      -> browser lane (Camoufox, VM): renders queued pages (+ follow
+         link), extracts, appends browser_results.jsonl
+      -> intel collectors (GitHub clone/api, registries, DNS, HN,
+         archives) deposit into the SAME graph
+      -> graphwalk expansion surfaces new orgs/people/domains, which
+         re-enter as seeds next cycle
+      -> continuous cycles until STOP
+
+Lane selection is automatic per page: httpx first; the browser lane
+only takes pages httpx couldn't meaningfully read. State is saved
+after every page in both lanes (fsync + checkpoint), so either lane
+can be killed and resumed on the spot.
+"""
+
+import json
+import logging
+import threading
+import time
+from pathlib import Path
+
+
+log = logging.getLogger(__name__)
+
+
+class MegaCrawler:
+    """Wraps the httpx engine + browser-lane queue consumption.
+
+    The browser lane runs in-process when camoufox is importable
+    (VM venv), otherwise pages accumulate in browser_queue.jsonl for
+    browser_worker_vm.py. Either way the frontier/graph are shared.
+    """
+
+    def __init__(self, cfg: CrawlConfig, stop_event: threading.Event | None = None,
+                 cc_seed_urls: dict[str, list[str]] | None = None,
+                 use_browser_lane: bool = True):
+        self.cfg = cfg
+        self.stop_event = stop_event or threading.Event()
+        self.engine = Crawler(cfg, stop_event=self.stop_event, cc_seed_urls=cc_seed_urls)
+        self.use_browser_lane = use_browser_lane
+        self._browser_results = cfg.out_path("browser_results.jsonl")
+
+    # -- browser lane ------------------------------------------------------
+    def _browser_lane_available(self) -> bool:
+        if not self.use_browser_lane:
+            return False
+        try:
+            import camoufox  # noqa: F401
+            return True
+        except Exception:
+            return False
+
+    def drain_browser_lane(self, max_pages: int = 20) -> dict:
+        """Render queued JS pages in fresh contexts; append results.
+
+        Returns stats; never raises (browser failures are recorded).
+        """
+        stats = {"queued": 0, "rendered": 0, "emails": 0, "errors": 0}
+        queue_path = self.cfg.out_path("browser_queue.jsonl")
+        if not queue_path.exists():
+            return stats
+        lines = [l for l in queue_path.read_text(errors="ignore").splitlines() if l.strip()]
+        stats["queued"] = len(lines)
+        if not lines:
+            return stats
+        if not self._browser_lane_available():
+            log.info("browser lane unavailable (camoufox not importable); %d pages stay queued", len(lines))
+            return stats
+        try:
+            from camoufox.sync_api import Camoufox
+        except Exception as e:  # noqa: BLE001
+            log.warning("browser lane import failed: %s", e)
+            return stats
+
+        import re as _re
+        email_re = _re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
+        def cf_decode(hexstr):
+            try:
+                b = bytes.fromhex(hexstr)
+                return "".join(chr(x ^ b[0]) for x in b[1:])
+            except Exception:
+                return ""
+
+        targets = []
+        for line in lines[:max_pages]:
+            try:
+                targets.append(json.loads(line))
+            except Exception:
+                continue
+        remaining = lines[max_pages:]
+        with Camoufox(headless=True, humanize=True, os="linux", locale="en-US") as browser:
+            with open(self._browser_results, "a", encoding="utf-8") as fh:
+                for t in targets:
+                    if self.stop_event.is_set():
+                        remaining.insert(0, json.dumps(t))
+                        continue
+                    url = t.get("url", "")
+                    ctx = browser.new_context()
+                    rec = {"domain": t.get("domain", ""), "url": url, "reason": t.get("reason", "")}
+                    try:
+                        page = ctx.new_page()
+                        page.set_default_timeout(20_000)  # bounds evaluate/title hangs, not just goto
+                        resp = page.goto(url, wait_until="domcontentloaded", timeout=45_000)
+                        page.wait_for_timeout(1800)
+                        body = page.inner_text("body")[:25000]
+                        emails = set(email_re.findall(body))
+                        try:
+                            for m in page.evaluate("() => Array.from(document.querySelectorAll('a[href^=\"mailto:\"]')).map(a => a.getAttribute('href'))") or []:
+                                emails.update(email_re.findall(m))
+                        except Exception:
+                            pass
+                        try:
+                            for h in page.evaluate("() => Array.from(document.querySelectorAll('[data-cfemail]')).map(e => e.getAttribute('data-cfemail'))") or []:
+                                d = cf_decode(h)
+                                if "@" in d:
+                                    emails.add(d)
+                        except Exception:
+                            pass
+                        rec.update({"status": resp.status if resp else None, "title": page.title(),
+                                    "emails": sorted(emails), "ts": time.time()})
+                        stats["rendered"] += 1
+                        stats["emails"] += len(emails)
+                        if self.engine.graph is not None:
+                            for em in emails:
+                                if is_junk_email(em):
+                                    continue
+                                try:
+                                    self.engine.graph.add_edge("page", page.url, "found_on", "email", em, page.url)
+                                except Exception:
+                                    pass
+                    except Exception as e:  # noqa: BLE001 - record, next page (supervisor rule)
+                        rec["error"] = str(e)[:240]
+                        stats["errors"] += 1
+                        log.warning("browser lane failed %s: %s", url, e)
+                    finally:
+                        ctx.close()
+                    fh.write(json.dumps(rec) + "\n")
+                    fh.flush()
+        # rewrite queue with what remains (processed ones are in results)
+        queue_path.write_text("\n".join(remaining) + ("\n" if remaining else ""), encoding="utf-8")
+        log.info("browser lane: rendered=%d emails=%d errors=%d remaining=%d",
+                 stats["rendered"], stats["emails"], stats["errors"], len(remaining))
+        return stats
+
+    # -- clone lane (full clones, mined locally, same graph) --------------
+    def _clone_lane(self, orgs: list[str]) -> dict:
+        """Full-clone + git-log + header-sweep mining INSIDE the mega crawler.
+
+        This is the codified clone_mine lane: one listing call per org
+        (known-repos fallback on API failure), full clones under the
+        output dir (never /tmp), mined, then deleted. Deposits go to
+        the shared graph.db via the engine's GraphDB handle.
+        """
+        pass  # github_intel: global shim
+
+        stats = {"orgs": len(orgs), "repos": 0, "commit_emails": 0, "header_emails": 0, "errors": 0}
+        if self.engine.graph is None:
+            return stats
+        clones_root = self.cfg.out_path("clones")
+        clones_root.mkdir(parents=True, exist_ok=True)
+        for org in orgs:
+            org_root = clones_root / org
+            org_root.mkdir(parents=True, exist_ok=True)
+            try:
+                result = github_intel.collect_org_clone(
+                    self.engine.graph, org, max_repos=12, cleanup=True, header_sweep=True,
+                    seed_domains=self.engine.seed_domains or None)
+            except Exception as e:  # noqa: BLE001 - lane failure must not kill the mega cycle
+                log.warning("clone lane org %s failed: %s", org, e)
+                stats["errors"] += 1
+                continue
+            for repo_stats in result.get("repos", []):
+                stats["repos"] += 1
+                stats["commit_emails"] += int(repo_stats.get("commit_emails", 0) or 0)
+                stats["header_emails"] += int(repo_stats.get("header_emails", 0) or 0)
+            try:
+                org_root.rmdir()
+            except Exception:
+                pass
+            if self.stop_event.is_set():
+                break
+        return stats
+
+    # -- deep lane (Camoufox site walks, the old deep_crawler, inside mega) --
+    def deep_walk_domains(self, domains: list[str], max_pages: int = 15,
+                          budget_seconds: int = 180) -> dict:
+        """Browser-rendered BFS per domain — the former deep_crawler lane,
+        now depositing into the shared graph/frontier (never /tmp:
+        clones/state live under the output dir)."""
+        stats = {"domains": 0, "pages": 0, "emails": 0, "errors": 0}
+        if not self._browser_lane_available():
+            log.info("deep lane unavailable (camoufox missing); skipping %d domains", len(domains))
+            return stats
+        from camoufox.sync_api import Camoufox
+
+        import re as _re
+        email_re = _re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+        start_re = _re.compile(r"(about|team|contact|career|legal|privacy|terms|manifesto|blog|company|imprint|people|join|author)", _re.I)
+        skip_prefixes = ("/cdn-cgi/", "/wp-admin/", "/wp-login", "/cart", "/checkout", "/login", "/signup", "/register", "/account")
+
+        def cf_dec(hexstr):
+            try:
+                b = bytes.fromhex(hexstr)
+                return "".join(chr(x ^ b[0]) for x in b[1:])
+            except Exception:
+                return ""
+
+        results_path = self.cfg.out_path("deep_results.jsonl")
+        with Camoufox(headless=True, humanize=True, os="linux", locale="en-US") as browser:
+            with open(results_path, "a", encoding="utf-8") as fh:
+                for domain in domains:
+                    if self.stop_event.is_set():
+                        break
+                    stats["domains"] += 1
+                    dstart = time.time()
+                    ctx = browser.new_context()
+                    seen: set[str] = set()
+                    queue = [f"https://{domain}/"]
+                    pages = 0
+                    try:
+                        while queue and pages < max_pages and (time.time() - dstart) < budget_seconds:
+                            if self.stop_event.is_set():
+                                break
+                            url = queue.pop(0)
+                            from urllib.parse import urlparse as _up
+                            path = _up(url).path or "/"
+                            host = (_up(url).hostname or "").lower()
+                            if url in seen or any(path.startswith(p) for p in skip_prefixes):
+                                continue
+                            if not (host == domain or host.endswith("." + domain)):
+                                continue
+                            seen.add(url)
+                            page = ctx.new_page()
+                            page.set_default_timeout(20_000)
+                            rec = {"domain": domain, "url": url, "ts": time.time()}
+                            try:
+                                resp = page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+                                page.wait_for_timeout(1200)
+                                body = page.inner_text("body")[:30000]
+                                emails = set(email_re.findall(body))
+                                try:
+                                    for m in page.evaluate("() => Array.from(document.querySelectorAll('a[href^=\"mailto:\"]')).map(a => a.getAttribute('href'))") or []:
+                                        emails.update(email_re.findall(m))
+                                except Exception:
+                                    pass
+                                try:
+                                    for h in page.evaluate("() => Array.from(document.querySelectorAll('[data-cfemail]')).map(e => e.getAttribute('data-cfemail'))") or []:
+                                        dd = cf_dec(h)
+                                        if "@" in dd:
+                                            emails.add(dd)
+                                except Exception:
+                                    pass
+                                rec.update({"status": resp.status if resp else None, "title": page.title(),
+                                            "emails": sorted(emails), "ts": time.time()})
+                                stats["emails"] += len(emails)
+                                if self.engine.graph is not None:
+                                    for em in emails:
+                                        if is_junk_email(em):
+                                            continue
+                                        try:
+                                            self.engine.graph.add_edge("page", page.url, "found_on", "email", em, page.url)
+                                        except Exception:
+                                            pass
+                                try:
+                                    links = page.evaluate("() => Array.from(document.querySelectorAll('a[href]')).map(a => a.href)") or []
+                                except Exception:
+                                    links = []
+                                cands = []
+                                for href in links:
+                                    hh = (_up(href).hostname or "").lower()
+                                    pp = _up(href).path or "/"
+                                    if (hh == domain or hh.endswith("." + domain)) and href not in seen:
+                                        cands.append((0 if start_re.search(pp) else 1, href))
+                                cands.sort(key=lambda x: x[0])
+                                for _, href in cands[:20]:
+                                    if href not in queue:
+                                        queue.append(href)
+                            except Exception as e:  # noqa: BLE001 - supervisor rule
+                                rec["error"] = str(e)[:200]
+                                stats["errors"] += 1
+                                log.warning("deep lane %s failed: %s", url, e)
+                            finally:
+                                page.close()
+                            fh.write(json.dumps(rec) + "\n")
+                            fh.flush()
+                            try:
+                                import os as _os
+                                _os.fsync(fh.fileno())
+                            except Exception:
+                                pass
+                            pages += 1
+                            stats["pages"] += 1
+                    finally:
+                        ctx.close()
+        return stats
+
+    # -- one orchestration cycle -------------------------------------------
+    def run_cycle(self, domains: list[str], clone_orgs: list[str] | None = None,
+                  deep_domains: list[str] | None = None) -> dict:
+        summaries = self.engine.crawl_domains(domains)
+        stats = {"domains": len(summaries),
+                 "pages": sum(s.pages for s in summaries),
+                 "emails": sum(len(s.emails) for s in summaries)}
+        if self._browser_lane_available():
+            bstats = self.drain_browser_lane()
+            stats["browser"] = bstats
+            stats["emails"] += bstats.get("emails", 0)
+        else:
+            stats["browser"] = {"queued_only": True}
+        if self.cfg.clone_lane and clone_orgs:
+            try:
+                cstats = self._clone_lane(clone_orgs)
+                stats["clone_lane"] = cstats
+                stats["emails"] += cstats.get("commit_emails", 0) + cstats.get("header_emails", 0)
+            except Exception as e:  # noqa: BLE001 - supervisor rule: lane dies, crawler lives
+                log.warning("clone lane failed: %s", e)
+                stats["clone_lane"] = {"error": str(e)[:200]}
+        if deep_domains:
+            try:
+                dstats = self.deep_walk_domains(
+                    deep_domains, max_pages=self.cfg.deep_max_pages,
+                    budget_seconds=self.cfg.domain_time_budget * 2)
+                stats["deep_lane"] = dstats
+                stats["emails"] += dstats.get("emails", 0)
+            except Exception as e:  # noqa: BLE001 - supervisor rule: lane dies, crawler lives
+                log.warning("deep lane failed: %s", e)
+                stats["deep_lane"] = {"error": str(e)[:200]}
+        if self.engine.graph is not None:
+            stats["graph"] = self.engine.graph.stats()
+        stats["frontier"] = self.engine.frontier.stats()
+        log.info("mega cycle: %s", stats)
+        return stats
+
+    def pending_domains(self, domains: list[str], cap: int | None = None) -> list[str]:
+        self.engine.frontier.register_domains(domains)
+        pending = [d for d in domains if not self.engine.frontier.is_done(d)]
+        return pending[:cap] if cap else pending
+
+    def close(self) -> None:
+        self.engine.close()
 
 # ======================================================================
 # SECTION: cli/cli.py
 # ======================================================================
+
+"""Command-line front end for the internship lead crawler.
+
+Examples:
+  # one bounded pass over project-file seeds
+  python3 -m crawler.cli --from-project --workers 16 --max-pages 10 --max-domains 40
+
+  # continuous mode (rebuild seeds each cycle, resume via SQLite frontier)
+  python3 -m crawler.cli --from-project --continuous --cycle-sleep 300
+
+  # explicit domain list
+  python3 -m crawler.cli --domains-file domains.txt --workers 24
+
+Stop a run gracefully: touch <out-dir>/STOP or send SIGINT/SIGTERM.
+Results append to <out-dir>/results.jsonl; JS-empty pages go to
+<out-dir>/browser_queue.jsonl for the Camoufox worker on the VM.
+"""
 
 import argparse
 import logging
@@ -2250,8 +3095,299 @@ def main(argv=None) -> int:
             pass
     return 0
 
+_cli_main = main  # console section below overrides `main`
+_cli_build_parser = build_parser
+
+# ======================================================================
+# SECTION: cli/console.py
+# ======================================================================
+
+"""Operator console: subcommand CLI over the engine + discovery + registry.
+
+    leadcrawler crawl    [--from-project] [--domains-file F] [--domain D...]
+    leadcrawler discover [--sources yc,hn,hn-show,outbound,crtsh,gh-trending]
+    leadcrawler registry
+    leadcrawler stats    [--out-dir DIR]
+    leadcrawler explain
+    leadcrawler stop     [--out-dir DIR]
+
+`crawl` forwards every flag to the engine CLI parser (see `--help` via
+`leadcrawler crawl --help` after the subcommand). `discover` and
+`registry` shell into the sibling scripts in tools/crawler/ so the
+package stays self-contained. Exit codes: 0 ok, 130 stopped-by-signal,
+2 usage/config error.
+"""
+
+import argparse
+import json
+import sqlite3
+import sys
+import time
+from pathlib import Path
 
 
+TOOLS_DIR = Path(__file__).resolve().parent  # tools/crawler/
+
+
+def _default_out_dir() -> Path:
+    return PROJECT_ROOT / "leads" / "crawl-output"
+
+
+def _read_stats(out_dir: Path) -> dict:
+    stats: dict = {"out_dir": str(out_dir)}
+    frontier = out_dir / "frontier.db"
+    if frontier.exists():
+        try:
+            c = sqlite3.connect(frontier)
+            stats["frontier"] = {
+                "domains": dict(c.execute("SELECT status,COUNT(*) FROM domains GROUP BY status").fetchall()),
+                "visited_urls": c.execute("SELECT COUNT(*) FROM visited").fetchone()[0],
+            }
+        except Exception as e:  # noqa: BLE001
+            stats["frontier_error"] = str(e)[:160]
+    graph = out_dir / "graph.db"
+    if graph.exists():
+        try:
+            c = sqlite3.connect(graph)
+            stats["graph"] = {
+                "nodes_by_kind": dict(c.execute("SELECT kind,COUNT(*) FROM nodes GROUP BY kind").fetchall()),
+                "edges": c.execute("SELECT COUNT(*) FROM edges").fetchone()[0],
+            }
+        except Exception as e:  # noqa: BLE001
+            stats["graph_error"] = str(e)[:160]
+    results = out_dir / "results.jsonl"
+    if results.exists():
+        kinds: dict[str, int] = {}
+        pages = 0
+        domains_with_emails: set[str] = set()
+        for line in results.read_text(errors="ignore").splitlines():
+            if not line.strip():
+                continue
+            pages += 1
+            try:
+                rec = json.loads(line)
+            except Exception:
+                continue
+            for hit in rec.get("emails", []) or []:
+                k = hit.get("kind", "?") if isinstance(hit, dict) else "?"
+                kinds[k] = kinds.get(k, 0) + 1
+                if rec.get("domain"):
+                    domains_with_emails.add(rec["domain"])
+        stats["results"] = {"pages": pages, "email_kinds": kinds,
+                            "domains_with_emails": len(domains_with_emails)}
+    disc = PROJECT_ROOT / "leads" / "discovered-domains.tsv"
+    if disc.exists():
+        stats["discovered_domains"] = sum(1 for l in disc.read_text(errors="ignore").splitlines() if l.strip())
+    state = out_dir / "state.json"
+    if state.exists():
+        try:
+            stats["state"] = json.loads(state.read_text(errors="ignore"))
+        except Exception:
+            pass
+    pid_file = out_dir / "crawler.pid"
+    if pid_file.exists():
+        try:
+            pid = int(pid_file.read_text().strip())
+            import os
+            os.kill(pid, 0)
+            stats["crawler_pid"] = pid
+            stats["crawler_running"] = True
+        except Exception:
+            stats["crawler_running"] = False
+    return stats
+
+
+def cmd_mega(args) -> int:
+    """One orchestrated crawler: httpx lane + Camoufox lane + intel + graph."""
+    # --clone-lane / --clone-orgs are consumed here, rest passes to engine.
+    mega_args = [a for a in (args.mega_args or [])]
+    clone_orgs: list[str] = []
+    clone_lane = False
+    cleaned = []
+    i = 0
+    while i < len(mega_args):
+        a = mega_args[i]
+        if a == "--clone-lane":
+            clone_lane = True
+            i += 1
+        elif a.startswith("--clone-orgs="):
+            clone_orgs += [o.strip() for o in a.split("=", 1)[1].split(",") if o.strip()]
+            i += 1
+        elif a == "--clone-orgs" and i + 1 < len(mega_args):
+            clone_orgs += [o.strip() for o in mega_args[i + 1].split(",") if o.strip()]
+            i += 2
+        else:
+            cleaned.append(a)
+            i += 1
+    args.mega_args = cleaned
+    pass  # load_config_from_env: global
+    pass  # MegaCrawler: global
+    engine_parser = _cli_build_parser  # apply_args/collect_domains: globals
+
+    cfg = load_config_from_env()
+    eargs = engine_parser().parse_args(args.mega_args or [])
+    apply_args(cfg, eargs)
+    cfg.ensure_dirs()
+    import logging as _logging
+    import signal as _signal
+    import sys as _sys
+    import threading as _threading
+    import time as _time
+
+    _logging.basicConfig(
+        level=_logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=[_logging.StreamHandler(_sys.stderr),
+                  _logging.FileHandler(cfg.out_path(cfg.log_name), encoding="utf-8")],
+    )
+    log = _logging.getLogger("leadcrawler.mega")
+    stop_event = _threading.Event()
+
+    def _handler(signum, frame):  # noqa: ANN001 - signal signature
+        log.info("signal %s: finishing current page, then stopping", signum)
+        stop_event.set()
+
+    _signal.signal(_signal.SIGINT, _handler)
+    _signal.signal(_signal.SIGTERM, _handler)
+    (cfg.out_path("crawler.pid")).write_text(str(__import__("os").getpid()))
+
+    if clone_lane:
+        cfg.clone_lane = True
+    mega = MegaCrawler(cfg, stop_event=stop_event)
+    try:
+        cycle = 0
+        while not stop_event.is_set() and not cfg.out_path(cfg.stop_name).exists():
+            cycle += 1
+            log.info("=== mega cycle %d ===", cycle)
+            domains = collect_domains(eargs, cfg)
+            # scheduler seed scope = the FULL seed list (not this cycle's
+            # capped batch), so on-target intel for any seed company is
+            # kept and only true off-seed expansion noise is pruned.
+            mega.engine.seed_domains = {
+                d.lower().split(":")[0].removeprefix("www.") for d in domains}
+            pending = mega.pending_domains(domains, cap=eargs.max_domains)
+            # deep lane walks this cycle's pending domains in the browser
+            deep_domains: list[str] = list(pending) if cfg.deep_lane else []
+            if not pending and eargs.continuous:
+                log.info("no pending domains; sleeping")
+            try:
+                stats = mega.run_cycle(pending, clone_orgs=clone_orgs or None,
+                                       deep_domains=deep_domains or None)
+                log.info("mega cycle %d: %s", cycle, stats)
+            except Exception:  # noqa: BLE001 - a dead cycle never kills the mega loop
+                log.exception("mega cycle %d crashed; continuing", cycle)
+            if not eargs.continuous:
+                break
+            waited = 0
+            while waited < (eargs.cycle_sleep or 180) and not stop_event.is_set():
+                if cfg.out_path(cfg.stop_name).exists():
+                    break
+                _time.sleep(min(5, (eargs.cycle_sleep or 180) - waited))
+                waited += 5
+    finally:
+        mega.close()
+    return 0
+
+
+def cmd_stats(args) -> int:
+    print(json.dumps(_read_stats(Path(args.out_dir) if args.out_dir else _default_out_dir()), indent=2))
+    return 0
+
+
+def cmd_stop(args) -> int:
+    out_dir = Path(args.out_dir) if args.out_dir else _default_out_dir()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stop = out_dir / "STOP"
+    stop.touch()
+    print(f"stop requested: {stop} (walker exits after current page)")
+    return 0
+
+
+def cmd_explain(args) -> int:
+    print(__doc__)
+    print("Engine detail: `leadcrawler crawl --help`. Discovery/registry detail:")
+    print("  python3 tools/crawler/discover_domains.py --help")
+    print("  python3 tools/crawler/make_registry.py")
+    print("Full playbook: notes/how-to-update.md and notes/email-routes.md.")
+    return 0
+
+
+def cmd_registry(args) -> int:
+    import subprocess
+    return subprocess.call([sys.executable, str(TOOLS_DIR / "make_registry.py")])
+
+
+def cmd_discover(args) -> int:
+    import subprocess
+    cmd = [sys.executable, str(TOOLS_DIR / "discover_domains.py"),
+           "--sources", args.sources]
+    if args.yc_batches != "all":
+        cmd += ["--yc-batches", args.yc_batches]
+    return subprocess.call(cmd)
+
+
+def cmd_crawl(args) -> int:
+    engine_main = _cli_main
+
+    # Everything after `crawl` belongs to the engine parser. REMAINDER can
+    # also capture `--` itself; drop a leading separator if present.
+    rest = list(args.crawl_args or [])
+    if rest and rest[0] == "--":
+        rest = rest[1:]
+    return int(engine_main(rest))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="leadcrawler", description=__doc__.splitlines()[0])
+    sub = p.add_subparsers(dest="command", required=True)
+
+    pc = sub.add_parser("crawl", help="run the crawler (flags pass through to the engine)")
+    pc.add_argument("crawl_args", nargs=argparse.REMAINDER)
+    pc.set_defaults(func=cmd_crawl)
+
+    pm = sub.add_parser("mega", help="ONE orchestrated crawler: httpx lane + Camoufox lane + intel + graph (flags = crawl flags)")
+    pm.add_argument("mega_args", nargs=argparse.REMAINDER)
+    pm.set_defaults(func=cmd_mega)
+
+    pd = sub.add_parser("discover", help="append NEW domains (YC/HN/etc.) to leaders/discovered-domains.tsv")
+    pd.add_argument("--sources", default="yc,hn", help="yc,hn,hn-show,outbound,crtsh,gh-trending")
+    pd.add_argument("--yc-batches", default="all", help="'all' (2024-2026) or comma-separated slugs")
+    pd.set_defaults(func=cmd_discover)
+
+    pr = sub.add_parser("registry", help="regenerate leads/all-domains.txt from live state")
+    pr.set_defaults(func=cmd_registry)
+
+    ps = sub.add_parser("stats", help="frontier/graph/results/discovery status as JSON")
+    ps.add_argument("--out-dir", default=None)
+    ps.set_defaults(func=cmd_stats)
+
+    pe = sub.add_parser("explain", help="print usage docs")
+    pe.set_defaults(func=cmd_explain)
+
+    pst = sub.add_parser("stop", help="touch STOP in the output dir (graceful halt)")
+    pst.add_argument("--out-dir", default=None)
+    pst.set_defaults(func=cmd_stop)
+    return p
+
+
+def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # `crawl` forwards everything after the subcommand verbatim to the
+    # engine parser (its flags include --domain, --workers, ...).
+    if argv and argv[0] == "crawl":
+        engine_main = _cli_main
+
+        return int(engine_main(argv[1:]))
+    if argv and argv[0] == "mega":
+        # cmd_mega consumes --clone-lane/--clone-orgs itself, rest -> engine.
+        return int(cmd_mega(argparse.Namespace(mega_args=argv[1:])))
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return int(args.func(args))
+    except KeyboardInterrupt:
+        print("interrupted", file=sys.stderr)
+        return 130
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main())  # console main (last section wins)

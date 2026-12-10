@@ -62,6 +62,8 @@ class CrawlConfig:
 
     # --- intel modules + graph store (opt-in per run via CLI flags) ---
     use_graph: bool = True
+    scope_intel_to_seeds: bool = True    # drop intel deposits whose email domain is off-seed (noise guard)
+    reorganise_each_cycle: bool = True   # junk-sweep + reclassify + prune after every cycle
     graph_name: str = "graph.db"
     intel_github: bool = False
     clone_lane: bool = False             # full-clone mining lane (inside mega, not a separate script)

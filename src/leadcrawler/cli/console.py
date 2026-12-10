@@ -158,6 +158,11 @@ def cmd_mega(args) -> int:
             cycle += 1
             log.info("=== mega cycle %d ===", cycle)
             domains = collect_domains(eargs, cfg)
+            # scheduler seed scope = the FULL seed list (not this cycle's
+            # capped batch), so on-target intel for any seed company is
+            # kept and only true off-seed expansion noise is pruned.
+            mega.engine.seed_domains = {
+                d.lower().split(":")[0].removeprefix("www.") for d in domains}
             pending = mega.pending_domains(domains, cap=eargs.max_domains)
             # deep lane walks this cycle's pending domains in the browser
             deep_domains: list[str] = list(pending) if cfg.deep_lane else []

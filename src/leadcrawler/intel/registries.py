@@ -34,7 +34,7 @@ def _deposit_maintainer(graph, name: str, email: str, pkg_label: str, source: st
     graph.add_edge("person", person, "maintainer_of", "repo", pkg_label, source)
 
 
-def npm_search(graph, query: str, size: int = 10) -> dict:
+def npm_search(graph, query: str, size: int = 10, seed_domains=None) -> dict:
     """Search npm by text; deposit maintainers of the top packages."""
     stats = {"query": query, "packages": 0, "maintainers": 0, "errors": []}
     try:
@@ -55,13 +55,18 @@ def npm_search(graph, query: str, size: int = 10) -> dict:
         for m in pkg.get("maintainers", []) or []:
             email = m.get("email") or ""
             if email:
+                if seed_domains:
+                    dom = email.partition("@")[2].lower()
+                    if not any(dom == s or dom.endswith("." + s) for s in seed_domains):
+                        stats["noise_skipped"] = stats.get("noise_skipped", 0) + 1
+                        continue
                 _deposit_maintainer(graph, m.get("name") or "", email, label,
                                     f"https://www.npmjs.com/package/{name}")
                 stats["maintainers"] += 1
     return stats
 
 
-def pypi_project(graph, project: str) -> dict:
+def pypi_project(graph, project: str, seed_domains=None) -> dict:
     """Deposit maintainers from PyPI JSON metadata for one project."""
     stats = {"project": project, "maintainers": 0, "errors": []}
     try:
@@ -80,6 +85,11 @@ def pypi_project(graph, project: str) -> dict:
             for e in _EMAIL_RE.findall(email or ""):
                 if e.lower() in seen:
                     continue
+                if seed_domains:
+                    dom = e.partition("@")[2].lower()
+                    if not any(dom == s or dom.endswith("." + s) for s in seed_domains):
+                        stats["noise_skipped"] = stats.get("noise_skipped", 0) + 1
+                        continue
                 seen.add(e.lower())
                 _deposit_maintainer(graph, (name or "").strip(), e, label,
                                     f"https://pypi.org/project/{project}/")
@@ -91,7 +101,7 @@ def collect_for_domain(graph, domain: str, package_hints: list[str] | None = Non
     """npm search by domain/company token + PyPI for hinted project names."""
     stats = {"domain": domain, "npm": [], "pypi": []}
     token = domain.split(".")[0]
-    stats["npm"].append(npm_search(graph, token))
+    stats["npm"].append(npm_search(graph, token, seed_domains={domain} if domain else None))
     for proj in (package_hints or []):
         # hint may be "npm:<name>" or "pypi:<name>" or a bare project name
         if proj.startswith("pypi:"):

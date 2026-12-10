@@ -30,6 +30,7 @@ from pathlib import Path
 
 from ..core.config import CrawlConfig
 from .engine import Crawler
+from .scheduler import is_junk_email
 
 log = logging.getLogger(__name__)
 
@@ -111,6 +112,7 @@ class MegaCrawler:
                     rec = {"domain": t.get("domain", ""), "url": url, "reason": t.get("reason", "")}
                     try:
                         page = ctx.new_page()
+                        page.set_default_timeout(20_000)  # bounds evaluate/title hangs, not just goto
                         resp = page.goto(url, wait_until="domcontentloaded", timeout=45_000)
                         page.wait_for_timeout(1800)
                         body = page.inner_text("body")[:25000]
@@ -133,6 +135,8 @@ class MegaCrawler:
                         stats["emails"] += len(emails)
                         if self.engine.graph is not None:
                             for em in emails:
+                                if is_junk_email(em):
+                                    continue
                                 try:
                                     self.engine.graph.add_edge("page", page.url, "found_on", "email", em, page.url)
                                 except Exception:
@@ -172,7 +176,8 @@ class MegaCrawler:
             org_root.mkdir(parents=True, exist_ok=True)
             try:
                 result = github_intel.collect_org_clone(
-                    self.engine.graph, org, max_repos=12, cleanup=True, header_sweep=True)
+                    self.engine.graph, org, max_repos=12, cleanup=True, header_sweep=True,
+                    seed_domains=self.engine.seed_domains or None)
             except Exception as e:  # noqa: BLE001 - lane failure must not kill the mega cycle
                 log.warning("clone lane org %s failed: %s", org, e)
                 stats["errors"] += 1
@@ -239,6 +244,7 @@ class MegaCrawler:
                                 continue
                             seen.add(url)
                             page = ctx.new_page()
+                            page.set_default_timeout(20_000)
                             rec = {"domain": domain, "url": url, "ts": time.time()}
                             try:
                                 resp = page.goto(url, wait_until="domcontentloaded", timeout=30_000)
@@ -262,6 +268,8 @@ class MegaCrawler:
                                 stats["emails"] += len(emails)
                                 if self.engine.graph is not None:
                                     for em in emails:
+                                        if is_junk_email(em):
+                                            continue
                                         try:
                                             self.engine.graph.add_edge("page", page.url, "found_on", "email", em, page.url)
                                         except Exception:
