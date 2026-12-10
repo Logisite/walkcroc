@@ -9,13 +9,61 @@ from pathlib import Path
 from .stats import _default_out_dir
 
 
+def _pid_alive(pid: int) -> bool:
+    import os
+
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:  # zombie counts as dead (kill(pid, 0) still succeeds on zombies)
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[-1].split()[0]
+        return state != "Z"
+    except Exception:
+        return True
+
+
 def cmd_stop(args) -> int:
+    import os
+    import signal
+
     out_dir = Path(args.out_dir) if args.out_dir else _default_out_dir()
     out_dir.mkdir(parents=True, exist_ok=True)
-    stop = out_dir / "STOP"
-    stop.touch()
-    print(f"stop requested: {stop} (walker exits after current page)")
-    return 0
+    (out_dir / "STOP").touch()
+    try:
+        pid = int((out_dir / "crawler.pid").read_text().strip())
+    except Exception:
+        print(f"stop requested ({out_dir}/STOP); no running walker found")
+        return 0
+    if not _pid_alive(pid):
+        print(f"stop requested ({out_dir}/STOP); walker pid={pid} not running")
+        return 0
+    grace = 0 if getattr(args, "force", False) else int(getattr(args, "timeout", 30) or 30)
+    if grace > 0:
+        print(f"stopping walker pid={pid} (SIGTERM, grace {grace}s)")
+        os.kill(pid, signal.SIGTERM)
+        for _ in range(grace * 2):
+            time.sleep(0.5)
+            if not _pid_alive(pid):
+                print(f"walker pid={pid} stopped")
+                return 0
+    print(f"walker pid={pid} still alive; escalating to SIGKILL (process group)")
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except Exception:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    for _ in range(20):
+        time.sleep(0.5)
+        if not _pid_alive(pid):
+            print(f"walker pid={pid} killed")
+            return 0
+    print(f"walker pid={pid} still alive after SIGKILL", file=sys.stderr)
+    return 1
 
 
 def _pkg_root() -> Path | None:

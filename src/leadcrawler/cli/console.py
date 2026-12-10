@@ -55,8 +55,10 @@ def build_parser() -> argparse.ArgumentParser:
     pe = sub.add_parser("explain", help="print usage docs")
     pe.set_defaults(func=cmd_explain)
 
-    pst = sub.add_parser("stop", help="touch STOP in the output dir (graceful halt)")
+    pst = sub.add_parser("stop", help="stop the walker: STOP file + SIGTERM, SIGKILL escalation after grace")
     pst.add_argument("--out-dir", default=None)
+    pst.add_argument("--timeout", type=int, default=30, help="SIGTERM grace seconds before SIGKILL (default 30)")
+    pst.add_argument("--force", action="store_true", help="SIGKILL immediately, no grace wait")
     pst.set_defaults(func=cmd_stop)
 
     pu = sub.add_parser("update", help="self-update from GitHub (download, compile-check, swap; --restart relaunches the walker)")
