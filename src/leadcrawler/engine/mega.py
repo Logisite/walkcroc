@@ -421,8 +421,24 @@ class MegaCrawler:
         stats = {"domains": len(summaries),
                  "pages": sum(s.pages for s in summaries),
                  "emails": sum(len(s.emails) for s in summaries)}
+        if self._browser_lane_available():
+            bstats = self.drain_browser_lane(max_pages=150)
+            stats["browser"] = bstats
+            stats["emails"] += bstats.get("emails", 0)
+        else:
+            stats["browser"] = {"queued_only": True}
+        if self.cfg.clone_lane and clone_orgs:
+            try:
+                cstats = self._clone_lane(clone_orgs)
+                stats["clone_lane"] = cstats
+                stats["emails"] += cstats.get("commit_emails", 0) + cstats.get("header_emails", 0)
+            except Exception as e:  # noqa: BLE001 - supervisor rule: lane dies, crawler lives
+                log.warning("clone lane failed: %s", e)
+                stats["clone_lane"] = {"error": str(e)[:200]}
         if getattr(self.cfg, "deepen_pass", False):
-            yielding = [s.domain for s in summaries if s.emails and not s.skipped_done]
+            yielding = [s.domain for s in sorted(
+                (s for s in summaries if s.emails and not s.skipped_done),
+                key=lambda s: -len(s.emails))[:30]]
             if yielding:
                 log.info("deepen pass: re-walking %d yielding domains (max_pages=%d depth=%d)",
                          len(yielding), self.cfg.deepen_max_pages, self.cfg.deepen_max_depth)
@@ -441,20 +457,6 @@ class MegaCrawler:
                 stats["pages"] += stats["deepen"]["pages"]
                 stats["emails"] += stats["deepen"]["emails"]
                 summaries = summaries + summaries2
-        if self._browser_lane_available():
-            bstats = self.drain_browser_lane(max_pages=150)
-            stats["browser"] = bstats
-            stats["emails"] += bstats.get("emails", 0)
-        else:
-            stats["browser"] = {"queued_only": True}
-        if self.cfg.clone_lane and clone_orgs:
-            try:
-                cstats = self._clone_lane(clone_orgs)
-                stats["clone_lane"] = cstats
-                stats["emails"] += cstats.get("commit_emails", 0) + cstats.get("header_emails", 0)
-            except Exception as e:  # noqa: BLE001 - supervisor rule: lane dies, crawler lives
-                log.warning("clone lane failed: %s", e)
-                stats["clone_lane"] = {"error": str(e)[:200]}
         if deep_domains:
             try:
                 dstats = self.deep_walk_domains(
