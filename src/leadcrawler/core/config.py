@@ -97,23 +97,35 @@ class CrawlConfig:
 
 # Localparts that mark a mailbox as a functional/generic inbox rather than
 # a named person. Compared against the part before '@' (and before '+').
-GENERIC_LOCALPARTS = frozenset({
+# Canonical list lives in generic_localparts.txt beside this file (single-file
+# builds copy it next to leadcrawler.py); the embedded core set below is the
+# fallback so classification never silently degrades to "everything personal".
+_GENERIC_CORE = frozenset({
     "info", "contact", "hello", "hi", "hey", "team", "office", "support",
     "help", "sales", "marketing", "careers", "jobs", "job", "hiring",
-    "recruiting", "recruitment", "talent", "hr", "admin", "noreply",
-    "no-reply", "donotreply", "webmaster", "postmaster", "abuse",
-    "security", "privacy", "legal", "press", "media", "pr", "inquiries",
-    "enquiries", "general", "hello+", "founders", "founding", "apply",
-    "applications", "work", "join", "joinus", "hello-team", "crew",
-    "dmarc-reports", "dmarc", "post", "mail", "email", "inbox",
-    "customerservice", "customer-service", "service", "services",
-    "billing", "accounts", "orders", "shop", "store",
-    "policy", "policies", "terms", "website", "finance", "available",
-    "maintained", "domains", "inquiries", "enquiry", "general", "office",
-    "studio", "agency", "team-mail", "hello-team",
-    "agent", "engineering", "getintouch", "get-in-touch", "live", "program",
-    "programme", "strategies", "strategy", "more", "authenticity",
+    "recruiting", "talent", "hr", "admin", "noreply", "no-reply",
+    "webmaster", "postmaster", "abuse", "security", "privacy", "legal",
+    "press", "media", "pr", "inquiries", "enquiries", "general",
+    "founders", "apply", "applications", "work", "join", "inbox",
 })
+
+
+def _load_generic_localparts() -> frozenset[str]:
+    entries = set(_GENERIC_CORE)
+    here = Path(__file__).resolve().parent
+    for cand in (here / "generic_localparts.txt",
+                 here.parent / "generic_localparts.txt",
+                 here.parent.parent / "generic_localparts.txt"):
+        if cand.exists():
+            for line in cand.read_text(encoding="utf-8").splitlines():
+                w = line.strip().lower()
+                if w and not w.startswith("#"):
+                    entries.add(w)
+            break
+    return frozenset(entries)
+
+
+GENERIC_LOCALPARTS = _load_generic_localparts()
 
 # Domains that appear in demo/placeholder content. Addresses at these are
 # never filed as real leads.

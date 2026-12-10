@@ -248,6 +248,11 @@ class Crawler:
                         if is_junk_email(e.email):
                             self._noise_skipped += 1
                             continue
+                        if e.kind in ("generic", "placeholder"):
+                            # generic functional boxes are not leads and are
+                            # not graphed (still recorded in results.jsonl)
+                            self._noise_skipped += 1
+                            continue
                         try:
                             self.graph.add_edge("page", final_url, "found_on", "email", e.email, final_url)
                         except Exception as exc:  # noqa: BLE001 - graph must never break crawling

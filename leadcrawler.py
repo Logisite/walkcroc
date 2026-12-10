@@ -105,23 +105,35 @@ class CrawlConfig:
 
 # Localparts that mark a mailbox as a functional/generic inbox rather than
 # a named person. Compared against the part before '@' (and before '+').
-GENERIC_LOCALPARTS = frozenset({
+# Canonical list lives in generic_localparts.txt beside this file (single-file
+# builds copy it next to leadcrawler.py); the embedded core set below is the
+# fallback so classification never silently degrades to "everything personal".
+_GENERIC_CORE = frozenset({
     "info", "contact", "hello", "hi", "hey", "team", "office", "support",
     "help", "sales", "marketing", "careers", "jobs", "job", "hiring",
-    "recruiting", "recruitment", "talent", "hr", "admin", "noreply",
-    "no-reply", "donotreply", "webmaster", "postmaster", "abuse",
-    "security", "privacy", "legal", "press", "media", "pr", "inquiries",
-    "enquiries", "general", "hello+", "founders", "founding", "apply",
-    "applications", "work", "join", "joinus", "hello-team", "crew",
-    "dmarc-reports", "dmarc", "post", "mail", "email", "inbox",
-    "customerservice", "customer-service", "service", "services",
-    "billing", "accounts", "orders", "shop", "store",
-    "policy", "policies", "terms", "website", "finance", "available",
-    "maintained", "domains", "inquiries", "enquiry", "general", "office",
-    "studio", "agency", "team-mail", "hello-team",
-    "agent", "engineering", "getintouch", "get-in-touch", "live", "program",
-    "programme", "strategies", "strategy", "more", "authenticity",
+    "recruiting", "talent", "hr", "admin", "noreply", "no-reply",
+    "webmaster", "postmaster", "abuse", "security", "privacy", "legal",
+    "press", "media", "pr", "inquiries", "enquiries", "general",
+    "founders", "apply", "applications", "work", "join", "inbox",
 })
+
+
+def _load_generic_localparts() -> frozenset[str]:
+    entries = set(_GENERIC_CORE)
+    here = Path(__file__).resolve().parent
+    for cand in (here / "generic_localparts.txt",
+                 here.parent / "generic_localparts.txt",
+                 here.parent.parent / "generic_localparts.txt"):
+        if cand.exists():
+            for line in cand.read_text(encoding="utf-8").splitlines():
+                w = line.strip().lower()
+                if w and not w.startswith("#"):
+                    entries.add(w)
+            break
+    return frozenset(entries)
+
+
+GENERIC_LOCALPARTS = _load_generic_localparts()
 
 # Domains that appear in demo/placeholder content. Addresses at these are
 # never filed as real leads.
@@ -2142,6 +2154,7 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict:
     before = graph.stats()
     removed_emails = 0
     pruned_noise = 0
+    pruned_generic = 0
     reclassified = 0
     with graph._lock:
         # snapshot first: mutating while iterating a cursor is asking for trouble
@@ -2175,6 +2188,14 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict:
                 continue
             props = _json.loads(props_json or "{}")
             new_kind = _reclassify(label, seeds)
+            if new_kind in ("generic", "placeholder"):
+                # user directive: generic functional boxes are not leads and
+                # are not kept in the graph at all (raw sightings remain in
+                # results.jsonl / browser_results / deep_results)
+                graph._conn.execute("DELETE FROM edges WHERE dst=? OR src=?", (nid, nid))
+                graph._conn.execute("DELETE FROM nodes WHERE id=?", (nid,))
+                pruned_generic += 1
+                continue
             if props.get("kind") != new_kind:
                 props["kind"] = new_kind
                 graph._conn.execute(
@@ -2192,6 +2213,7 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict:
         "after": after,
         "removed_junk_emails": removed_emails,
         "pruned_github_npm_noise": pruned_noise,
+        "pruned_generic": pruned_generic,
         "reclassified": reclassified,
         "seed_domains": len(seed_domains),
     }
@@ -2441,6 +2463,11 @@ class Crawler:
                 if self.graph is not None:
                     for e in extraction.emails:
                         if is_junk_email(e.email):
+                            self._noise_skipped += 1
+                            continue
+                        if e.kind in ("generic", "placeholder"):
+                            # generic functional boxes are not leads and are
+                            # not graphed (still recorded in results.jsonl)
                             self._noise_skipped += 1
                             continue
                         try:
@@ -2736,6 +2763,8 @@ class MegaCrawler:
                             for em in emails:
                                 if is_junk_email(em):
                                     continue
+                                if _reclassify(em, self.engine.seed_domains or set()) in ("generic", "placeholder"):
+                                    continue  # generic boxes are not graphed (raw list stays in browser_results)
                                 try:
                                     self.engine.graph.add_edge("page", page.url, "found_on", "email", em, page.url)
                                 except Exception:
@@ -2872,6 +2901,8 @@ class MegaCrawler:
                                     for em in emails:
                                         if is_junk_email(em):
                                             continue
+                                        if _reclassify(em, self.engine.seed_domains or set()) in ("generic", "placeholder"):
+                                            continue  # generic boxes are not graphed (raw list stays in deep_results)
                                         try:
                                             self.engine.graph.add_edge("page", page.url, "found_on", "email", em, page.url)
                                         except Exception:
@@ -3164,6 +3195,7 @@ _cli_build_parser = build_parser
     leadcrawler discover [--sources yc,hn,hn-show,outbound,crtsh,gh-trending]
     leadcrawler registry
     leadcrawler stats    [--out-dir DIR]
+    leadcrawler emails   [--kind KIND] [--limit N] [--random N] [--out-dir DIR]
     leadcrawler explain
     leadcrawler stop     [--out-dir DIR]
     leadcrawler update   [--check] [--force] [--restart] [--out-dir DIR]
@@ -3206,12 +3238,33 @@ def _read_stats(out_dir: Path) -> dict:
     if graph.exists():
         try:
             c = sqlite3.connect(graph)
+            email_kinds: dict[str, int] = {}
+            for (props,) in c.execute("SELECT props FROM nodes WHERE kind='email'"):
+                k = json.loads(props or "{}").get("kind", "unclassified")
+                email_kinds[k] = email_kinds.get(k, 0) + 1
             stats["graph"] = {
                 "nodes_by_kind": dict(c.execute("SELECT kind,COUNT(*) FROM nodes GROUP BY kind").fetchall()),
                 "edges": c.execute("SELECT COUNT(*) FROM edges").fetchone()[0],
+                "email_kinds": email_kinds,
             }
         except Exception as e:  # noqa: BLE001
             stats["graph_error"] = str(e)[:160]
+    # lane output files + last reorganisation (so assessment never needs raw SQL)
+    files: dict[str, int] = {}
+    for name in ("results.jsonl", "deep_results.jsonl", "browser_results.jsonl", "browser_queue.jsonl"):
+        p = out_dir / name
+        if p.exists():
+            files[name] = sum(1 for l in p.read_text(errors="ignore").splitlines() if l.strip())
+    if files:
+        stats["files"] = files
+    reorg = out_dir / "reorg-report.json"
+    if reorg.exists():
+        try:
+            rep = json.loads(reorg.read_text(errors="ignore"))
+            rep["age_seconds"] = round(time.time() - float(rep.get("ts", 0)), 1)
+            stats["reorganise"] = rep
+        except Exception:
+            pass
     results = out_dir / "results.jsonl"
     if results.exists():
         kinds: dict[str, int] = {}
@@ -3252,6 +3305,35 @@ def _read_stats(out_dir: Path) -> dict:
         except Exception:
             stats["crawler_running"] = False
     return stats
+
+
+def cmd_emails(args) -> int:
+    """List graph emails with kind + provenance (replaces ad-hoc SQL).
+    --random N samples N randomly; otherwise first N by address."""
+    import random
+
+    out_dir = Path(args.out_dir) if args.out_dir else _default_out_dir()
+    db = out_dir / "graph.db"
+    if not db.exists():
+        print(f"emails: no graph.db at {db}", file=sys.stderr)
+        return 1
+    c = sqlite3.connect(db)
+    rows = c.execute("SELECT id,label,props FROM nodes WHERE kind='email'").fetchall()
+    want = (args.kind or "all").lower()
+    picked = []
+    for nid, label, props in rows:
+        kind = json.loads(props or "{}").get("kind", "unclassified")
+        if want == "all" or kind == want:
+            picked.append((nid, label, kind))
+    print(f"# {len(picked)} emails matching kind={want} (graph total {len(rows)})")
+    if args.random:
+        picked = random.sample(picked, min(args.random, len(picked)))
+    else:
+        picked = sorted(picked, key=lambda r: r[1])[: args.limit or 20]
+    for nid, label, kind in picked:
+        src = c.execute("SELECT source FROM edges WHERE dst=? LIMIT 1", (nid,)).fetchone()
+        print(f"{label}\t{kind}\t{src[0] if src else '-'}")
+    return 0
 
 
 def cmd_mega(args) -> int:
@@ -3590,9 +3672,16 @@ def build_parser() -> argparse.ArgumentParser:
     pr = sub.add_parser("registry", help="regenerate leads/all-domains.txt from live state")
     pr.set_defaults(func=cmd_registry)
 
-    ps = sub.add_parser("stats", help="frontier/graph/results/discovery status as JSON")
+    ps = sub.add_parser("stats", help="frontier/graph (incl. email kinds)/results/reorg status as JSON")
     ps.add_argument("--out-dir", default=None)
     ps.set_defaults(func=cmd_stats)
+
+    pem = sub.add_parser("emails", help="list graph emails with kind + provenance source")
+    pem.add_argument("--kind", default="all", help="personal|personal_freemail|generic|third_party|placeholder|unclassified|all")
+    pem.add_argument("--limit", type=int, default=20)
+    pem.add_argument("--random", type=int, default=0, help="sample N at random instead of first N")
+    pem.add_argument("--out-dir", default=None)
+    pem.set_defaults(func=cmd_emails)
 
     pe = sub.add_parser("explain", help="print usage docs")
     pe.set_defaults(func=cmd_explain)

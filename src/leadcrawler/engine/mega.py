@@ -30,7 +30,7 @@ from pathlib import Path
 
 from ..core.config import CrawlConfig
 from .engine import Crawler
-from .scheduler import is_junk_email
+from .scheduler import _reclassify, is_junk_email
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +50,7 @@ class MegaCrawler:
         self.stop_event = stop_event or threading.Event()
         self.engine = Crawler(cfg, stop_event=self.stop_event, cc_seed_urls=cc_seed_urls)
         self.use_browser_lane = use_browser_lane
+        self._clone_done: set[str] = set()  # orgs already mined this process (clone lane memo)
         self._browser_results = cfg.out_path("browser_results.jsonl")
 
     # -- browser lane ------------------------------------------------------
@@ -137,6 +138,8 @@ class MegaCrawler:
                             for em in emails:
                                 if is_junk_email(em):
                                     continue
+                                if _reclassify(em, self.engine.seed_domains or set()) in ("generic", "placeholder"):
+                                    continue  # generic boxes are not graphed (raw list stays in browser_results)
                                 try:
                                     self.engine.graph.add_edge("page", page.url, "found_on", "email", em, page.url)
                                 except Exception:
@@ -172,12 +175,15 @@ class MegaCrawler:
         clones_root = self.cfg.out_path("clones")
         clones_root.mkdir(parents=True, exist_ok=True)
         for org in orgs:
+            if org.lower() in self._clone_done:
+                continue  # already mined this process; re-cloning identical orgs every cycle wastes ~100s/cycle
             org_root = clones_root / org
             org_root.mkdir(parents=True, exist_ok=True)
             try:
                 result = github_intel.collect_org_clone(
                     self.engine.graph, org, max_repos=12, cleanup=True, header_sweep=True,
                     seed_domains=self.engine.seed_domains or None)
+                self._clone_done.add(org.lower())
             except Exception as e:  # noqa: BLE001 - lane failure must not kill the mega cycle
                 log.warning("clone lane org %s failed: %s", org, e)
                 stats["errors"] += 1
@@ -270,6 +276,8 @@ class MegaCrawler:
                                     for em in emails:
                                         if is_junk_email(em):
                                             continue
+                                        if _reclassify(em, self.engine.seed_domains or set()) in ("generic", "placeholder"):
+                                            continue  # generic boxes are not graphed (raw list stays in deep_results)
                                         try:
                                             self.engine.graph.add_edge("page", page.url, "found_on", "email", em, page.url)
                                         except Exception:
@@ -315,7 +323,9 @@ class MegaCrawler:
                  "pages": sum(s.pages for s in summaries),
                  "emails": sum(len(s.emails) for s in summaries)}
         if self._browser_lane_available():
-            bstats = self.drain_browser_lane()
+            # drain cap raised from 20: HTTP queues js_empty/failed pages
+            # faster than 20/cycle, so the old cap grew the backlog forever
+            bstats = self.drain_browser_lane(max_pages=150)
             stats["browser"] = bstats
             stats["emails"] += bstats.get("emails", 0)
         else:
@@ -329,6 +339,11 @@ class MegaCrawler:
                 log.warning("clone lane failed: %s", e)
                 stats["clone_lane"] = {"error": str(e)[:200]}
         if deep_domains:
+            # Deep lane re-walks EVERY pending domain by design (user
+            # direction): HTTP finding some emails does not mean the
+            # browser won't find more (JS-rendered team/contact pages).
+            # Every browser-found email deposits into the shared graph
+            # (page -> found_on -> email) in drain/deep lanes below.
             try:
                 dstats = self.deep_walk_domains(
                     deep_domains, max_pages=self.cfg.deep_max_pages,
@@ -341,6 +356,13 @@ class MegaCrawler:
         if self.engine.graph is not None:
             stats["graph"] = self.engine.graph.stats()
         stats["frontier"] = self.engine.frontier.stats()
+        # checkpoint state.json after browser/clone/deep lanes too (was
+        # only refreshed during the HTTP phase, so it lagged a full cycle)
+        try:
+            with self.engine._write_lock:
+                self.engine._checkpoint_locked()
+        except Exception as e:  # noqa: BLE001
+            log.warning("post-lane checkpoint failed (continuing): %s", e)
         log.info("mega cycle: %s", stats)
         return stats
 

@@ -105,7 +105,12 @@ def main() -> int:
     parts.append('if __name__ == "__main__":')
     parts.append("    raise SystemExit(main())  # console main (last section wins)")
     OUT.write_text("\n".join(parts) + "\n", encoding="utf-8")
-    print(f"wrote {OUT} ({OUT.stat().st_size // 1024} KB)")
+    # config loader looks for generic_localparts.txt beside the .py file:
+    # ship a copy next to leadcrawler.py so single-file deployments load it too
+    import shutil
+
+    shutil.copy2(SRC / "core" / "generic_localparts.txt", ROOT / "generic_localparts.txt")
+    print(f"wrote {OUT} ({OUT.stat().st_size // 1024} KB) + generic_localparts.txt")
     return 0
 
 

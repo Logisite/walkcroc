@@ -151,6 +151,7 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict:
     before = graph.stats()
     removed_emails = 0
     pruned_noise = 0
+    pruned_generic = 0
     reclassified = 0
     with graph._lock:
         # snapshot first: mutating while iterating a cursor is asking for trouble
@@ -184,6 +185,14 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict:
                 continue
             props = _json.loads(props_json or "{}")
             new_kind = _reclassify(label, seeds)
+            if new_kind in ("generic", "placeholder"):
+                # user directive: generic functional boxes are not leads and
+                # are not kept in the graph at all (raw sightings remain in
+                # results.jsonl / browser_results / deep_results)
+                graph._conn.execute("DELETE FROM edges WHERE dst=? OR src=?", (nid, nid))
+                graph._conn.execute("DELETE FROM nodes WHERE id=?", (nid,))
+                pruned_generic += 1
+                continue
             if props.get("kind") != new_kind:
                 props["kind"] = new_kind
                 graph._conn.execute(
@@ -201,6 +210,7 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict:
         "after": after,
         "removed_junk_emails": removed_emails,
         "pruned_github_npm_noise": pruned_noise,
+        "pruned_generic": pruned_generic,
         "reclassified": reclassified,
         "seed_domains": len(seed_domains),
     }
