@@ -6,6 +6,7 @@
     leadcrawler stats    [--out-dir DIR]
     leadcrawler explain
     leadcrawler stop     [--out-dir DIR]
+    leadcrawler update   [--check] [--force] [--restart] [--out-dir DIR]
 
 `crawl` forwards every flag to the engine CLI parser (see `--help` via
 `leadcrawler crawl --help` after the subcommand). `discover` and
@@ -206,7 +207,150 @@ def cmd_explain(args) -> int:
     print("Engine detail: `leadcrawler crawl --help`. Discovery/registry detail:")
     print("  python3 tools/crawler/discover_domains.py --help")
     print("  python3 tools/crawler/make_registry.py")
+    print("Self-update: `leadcrawler update --check` (compare with GitHub),")
+    print("  `leadcrawler update --restart` (download, swap, restart walker).")
     print("Full playbook: notes/how-to-update.md and notes/email-routes.md.")
+    return 0
+
+
+def _pkg_root() -> Path | None:
+    """Package root (dir containing src/leadcrawler), or the single file's dir."""
+    here = Path(__file__).resolve()
+    if here.name == "leadcrawler.py":
+        return here.parent
+    for p in here.parents:
+        if (p / "src" / "leadcrawler").is_dir():
+            return p
+    return None
+
+
+def _latest_sha(repo: str, branch: str) -> str | None:
+    import urllib.request
+
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/commits/{branch}",
+        headers={"User-Agent": "walkcroc-update", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return str(json.load(r)["sha"])
+
+
+def _walker_restart(out_dir: Path) -> bool:
+    """SIGTERM the running walker (crawler.pid), relaunch with its original
+    cmdline (read from /proc before the kill). Returns True if relaunched."""
+    import os
+    import subprocess
+
+    pid_file = out_dir / "crawler.pid"
+    try:
+        pid = int(pid_file.read_text().strip())
+        os.kill(pid, 0)
+    except Exception:
+        print(f"no running walker found at {pid_file}; nothing to restart")
+        return False
+    try:
+        cmdline = [p.decode() for p in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0") if p]
+    except Exception:
+        cmdline = []
+    print(f"restarting walker pid={pid}: {' '.join(cmdline)[:160]}")
+    os.kill(pid, 15)
+    for _ in range(18):  # graceful handlers finish the current page, up to ~90s
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(5)
+    else:
+        print(f"walker pid={pid} still running after SIGTERM+90s; not relaunching")
+        return False
+    if not cmdline:
+        print("could not read walker cmdline; update installed, restart it manually")
+        return False
+    log_path = out_dir.parent / "mega.log"
+    log_fh = open(log_path, "ab")  # noqa: SIM115 - intentionally leaked to the child
+    subprocess.Popen(cmdline, stdout=log_fh, stderr=subprocess.STDOUT,
+                     start_new_session=True, env=dict(os.environ))
+    print(f"walker relaunched (log: {log_path})")
+    return True
+
+
+def cmd_update(args) -> int:
+    """Self-update from GitHub (Logisite/walkcroc): --check compares the
+    local .walkcroc-version stamp; a plain run downloads the branch tarball,
+    compile-checks it, backs up src/, swaps it in, and (with --restart)
+    relaunches the running walker with its original arguments."""
+    import io
+    import shutil
+    import tarfile
+    import urllib.request
+
+    repo, branch = args.repo, args.branch
+    root = _pkg_root()
+    if root is None:
+        print("update: cannot locate package root", file=sys.stderr)
+        return 1
+    single = Path(__file__).resolve().name == "leadcrawler.py"
+    stamp_file = root / ".walkcroc-version"
+    local_sha = stamp_file.read_text().strip() if stamp_file.exists() else "unknown"
+    try:
+        remote_sha = _latest_sha(repo, branch)
+    except Exception as e:  # noqa: BLE001
+        print(f"update: cannot reach GitHub ({type(e).__name__}: {e})", file=sys.stderr)
+        return 1
+    print(f"local:  {local_sha}")
+    print(f"remote: {remote_sha} ({repo}@{branch})")
+    if args.check:
+        print("up-to-date" if remote_sha == local_sha else "update available")
+        return 0
+    if remote_sha == local_sha and not args.force:
+        print("already at latest; nothing to do (use --force to reinstall)")
+        return 0
+    ts = time.strftime("%Y%m%d%H%M%S")
+    try:
+        if single:
+            url = f"https://raw.githubusercontent.com/{repo}/{branch}/leadcrawler.py"
+            with urllib.request.urlopen(urllib.request.Request(
+                    url, headers={"User-Agent": "walkcroc-update"}), timeout=60) as r:
+                text = r.read().decode("utf-8")
+            compile(text, "leadcrawler.py", "exec")  # syntax-check before swap
+            target = Path(__file__).resolve()
+            shutil.copy2(target, target.with_name(f"leadcrawler.py.bak-{ts}"))
+            target.write_text(text, encoding="utf-8")
+            print(f"single-file updated: {target} (backup leadcrawler.py.bak-{ts})")
+        else:
+            url = f"https://codeload.github.com/{repo}/tar.gz/refs/heads/{branch}"
+            with urllib.request.urlopen(urllib.request.Request(
+                    url, headers={"User-Agent": "walkcroc-update"}), timeout=120) as r:
+                blob = r.read()
+            prefix = f"{repo.split('/')[1]}-{branch}/"
+            stage = root / f".update-stage-{ts}"
+            stage.mkdir(parents=True)
+            with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tf:
+                for m in tf.getmembers():
+                    rel = m.name[len(prefix):] if m.name.startswith(prefix) else ""
+                    if rel.startswith(("src/",)) or rel in ("leadcrawler.py", "build_singlefile.py", "pyproject.toml"):
+                        tf.extract(m, stage, filter="data")
+            staged = stage / prefix
+            for py in staged.rglob("*.py"):  # compile-check the whole staged tree first
+                compile(py.read_text(encoding="utf-8"), str(py), "exec")
+            if (root / "src").exists():
+                shutil.move(str(root / "src"), str(root / f"src.bak-{ts}"))
+            shutil.move(str(staged / "src"), str(root / "src"))
+            for name in ("leadcrawler.py", "build_singlefile.py", "pyproject.toml"):
+                if (staged / name).exists():
+                    shutil.copy2(staged / name, root / name)
+            shutil.rmtree(stage, ignore_errors=True)
+            for cache in (root / "src").rglob("__pycache__"):
+                shutil.rmtree(cache, ignore_errors=True)
+            print(f"package updated under {root} (backup src.bak-{ts})")
+        stamp_file.write_text(remote_sha + "\n", encoding="utf-8")
+    except Exception as e:  # noqa: BLE001 - failed update must leave the old code intact
+        print(f"update failed, old code untouched: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
+    if args.restart:
+        out_dir = Path(args.out_dir) if args.out_dir else _default_out_dir()
+        _walker_restart(out_dir)
+    else:
+        print("restart the walker to run the new code (or rerun with --restart)")
     return 0
 
 
@@ -265,6 +409,15 @@ def build_parser() -> argparse.ArgumentParser:
     pst = sub.add_parser("stop", help="touch STOP in the output dir (graceful halt)")
     pst.add_argument("--out-dir", default=None)
     pst.set_defaults(func=cmd_stop)
+
+    pu = sub.add_parser("update", help="self-update from GitHub (download, compile-check, swap; --restart relaunches the walker)")
+    pu.add_argument("--check", action="store_true", help="only compare local vs remote version")
+    pu.add_argument("--force", action="store_true", help="reinstall even if already at latest")
+    pu.add_argument("--restart", action="store_true", help="restart the running walker with its original arguments")
+    pu.add_argument("--out-dir", default=None, help="walker output dir (for --restart pid lookup)")
+    pu.add_argument("--repo", default="Logisite/walkcroc")
+    pu.add_argument("--branch", default="main")
+    pu.set_defaults(func=cmd_update)
     return p
 
 
