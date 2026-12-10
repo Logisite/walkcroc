@@ -54,7 +54,7 @@ def is_junk_email(email: str) -> bool:
         return True
     # DMARC validation mailboxes from DNS intel: dmarc@..., xxx@dmarc.*,
     # xxx@*.dmarcanalyzer.com — plumbing, never people
-    if local.split("+")[0] == "dmarc" or any(p.startswith("dmarc") for p in dom.split(".")):
+    if local.split("+")[0].startswith("dmarc") or any(p.startswith("dmarc") for p in dom.split(".")):
         return True
     return False
 
