@@ -3354,13 +3354,27 @@ def _pkg_root() -> Path | None:
 
 
 def _latest_sha(repo: str, branch: str) -> str | None:
+    """Remote HEAD sha with fallbacks: GitHub API first (rate-limited to
+    60/hr unauthenticated — a shared VM IP hits 403 fast), then
+    `git ls-remote` over the git protocol (no API quota)."""
+    import subprocess
     import urllib.request
 
-    req = urllib.request.Request(
-        f"https://api.github.com/repos/{repo}/commits/{branch}",
-        headers={"User-Agent": "walkcroc-update", "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return str(json.load(r)["sha"])
+    try:
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{repo}/commits/{branch}",
+            headers={"User-Agent": "walkcroc-update", "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return str(json.load(r)["sha"])
+    except Exception:
+        pass  # fall through to ls-remote (403s are routine, not fatal)
+    out = subprocess.run(
+        ["git", "ls-remote", f"https://github.com/{repo}.git", f"refs/heads/{branch}"],
+        capture_output=True, text=True, timeout=60)
+    sha = out.stdout.split()[0] if out.returncode == 0 and out.stdout.split() else None
+    if sha:
+        return sha
+    raise RuntimeError(f"ls-remote failed rc={out.returncode}: {out.stderr.strip()[:160]}")
 
 
 def _walker_restart(out_dir: Path) -> bool:
@@ -3395,9 +3409,13 @@ def _walker_restart(out_dir: Path) -> bool:
         print("could not read walker cmdline; update installed, restart it manually")
         return False
     log_path = out_dir.parent / "mega.log"
-    log_fh = open(log_path, "ab")  # noqa: SIM115 - intentionally leaked to the child
-    subprocess.Popen(cmdline, stdout=log_fh, stderr=subprocess.STDOUT,
-                     start_new_session=True, env=dict(os.environ))
+    try:
+        log_fh = open(log_path, "ab")  # noqa: SIM115 - intentionally leaked to the child
+        subprocess.Popen(cmdline, stdout=log_fh, stderr=subprocess.STDOUT,
+                         start_new_session=True, env=dict(os.environ))
+    except Exception as e:  # noqa: BLE001 - update already installed; relaunch failure must not crash the cmd
+        print(f"relaunch failed ({type(e).__name__}: {e}); start the walker manually: {' '.join(cmdline)[:160]}")
+        return False
     print(f"walker relaunched (log: {log_path})")
     return True
 
@@ -3408,6 +3426,7 @@ def cmd_update(args) -> int:
     compile-checks it, backs up src/, swaps it in, and (with --restart)
     relaunches the running walker with its original arguments."""
     import io
+    import os
     import shutil
     import tarfile
     import urllib.request
@@ -3423,17 +3442,23 @@ def cmd_update(args) -> int:
     try:
         remote_sha = _latest_sha(repo, branch)
     except Exception as e:  # noqa: BLE001
-        print(f"update: cannot reach GitHub ({type(e).__name__}: {e})", file=sys.stderr)
-        return 1
+        if args.check:
+            print(f"update: cannot reach GitHub ({type(e).__name__}: {e})", file=sys.stderr)
+            return 1
+        # plain update: the API/ls-remote being down must not block the
+        # download path (codeload has separate limits); stamp stays unknown
+        print(f"update: version check failed ({type(e).__name__}), continuing with download")
+        remote_sha = None
     print(f"local:  {local_sha}")
-    print(f"remote: {remote_sha} ({repo}@{branch})")
+    print(f"remote: {remote_sha or 'unknown'} ({repo}@{branch})")
     if args.check:
         print("up-to-date" if remote_sha == local_sha else "update available")
         return 0
-    if remote_sha == local_sha and not args.force:
+    if remote_sha is not None and remote_sha == local_sha and not args.force:
         print("already at latest; nothing to do (use --force to reinstall)")
         return 0
     ts = time.strftime("%Y%m%d%H%M%S")
+    stage: Path | None = None
     try:
         if single:
             url = f"https://raw.githubusercontent.com/{repo}/{branch}/leadcrawler.py"
@@ -3443,7 +3468,9 @@ def cmd_update(args) -> int:
             compile(text, "leadcrawler.py", "exec")  # syntax-check before swap
             target = Path(__file__).resolve()
             shutil.copy2(target, target.with_name(f"leadcrawler.py.bak-{ts}"))
-            target.write_text(text, encoding="utf-8")
+            tmp = target.with_name(f".leadcrawler.py.tmp-{ts}")
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, target)  # atomic: a crash never leaves a truncated file
             print(f"single-file updated: {target} (backup leadcrawler.py.bak-{ts})")
         else:
             url = f"https://codeload.github.com/{repo}/tar.gz/refs/heads/{branch}"
@@ -3471,8 +3498,10 @@ def cmd_update(args) -> int:
             for cache in (root / "src").rglob("__pycache__"):
                 shutil.rmtree(cache, ignore_errors=True)
             print(f"package updated under {root} (backup src.bak-{ts})")
-        stamp_file.write_text(remote_sha + "\n", encoding="utf-8")
+        stamp_file.write_text((remote_sha or f"unknown-{ts}") + "\n", encoding="utf-8")
     except Exception as e:  # noqa: BLE001 - failed update must leave the old code intact
+        if stage is not None:
+            shutil.rmtree(stage, ignore_errors=True)
         print(f"update failed, old code untouched: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
     if args.restart:
