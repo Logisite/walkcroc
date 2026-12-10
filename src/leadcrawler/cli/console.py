@@ -267,14 +267,18 @@ def _walker_restart(out_dir: Path) -> bool:
         cmdline = []
     print(f"restarting walker pid={pid}: {' '.join(cmdline)[:160]}")
     os.kill(pid, 15)
-    for _ in range(18):  # graceful handlers finish the current page, up to ~90s
+    # Graceful handlers finish the current page/lane step; a clone-lane
+    # `git clone` subprocess alone can run to its 300s timeout (observed
+    # live 2026-12-10: walker ignored the 90s grace inside a clone).
+    # Wait up to ~6 min before declaring the restart failed.
+    for _ in range(72):
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
             break
         time.sleep(5)
     else:
-        print(f"walker pid={pid} still running after SIGTERM+90s; not relaunching")
+        print(f"walker pid={pid} still running after SIGTERM+360s; not relaunching")
         return False
     if not cmdline:
         print("could not read walker cmdline; update installed, restart it manually")
