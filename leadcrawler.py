@@ -77,6 +77,7 @@ class CrawlConfig:
     clone_lane: bool = False             # full-clone mining lane (inside mega, not a separate script)
     deep_lane: bool = True               # Camoufox deep walks inside mega (former deep_crawler)
     deep_max_pages: int = 15             # per-domain page cap for the deep lane
+    browser_workers: int = 3             # parallel Camoufox processes for browser/deep lanes (own device each)
     deepen_pass: bool = True             # second, deeper HTTP pass over domains that yielded emails
     deepen_max_pages: int = 60           # page cap for the deepen pass
     deepen_max_depth: int = 10           # link depth for the deepen pass (pass 1 uses max_depth=3)
@@ -2742,6 +2743,159 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
+import re as _re_mod
+
+_EMAIL_RE = _re_mod.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_START_RE = _re_mod.compile(r"(about|team|contact|career|legal|privacy|terms|manifesto|blog|company|imprint|people|join|author)", _re_mod.I)
+_SKIP_PREFIXES = ("/cdn-cgi/", "/wp-admin/", "/wp-login", "/cart", "/checkout", "/login", "/signup", "/register", "/account")
+_BROWSER = None
+
+
+def _cf_decode(hexstr):
+    try:
+        return "".join(chr(x ^ int(hexstr[i:i + 2], 16)) for i in range(0, len(hexstr), 2))
+    except Exception:
+        return ""
+
+
+def _page_emails(page) -> set[str]:
+    emails = set(_EMAIL_RE.findall(page.inner_text("body")[:30000]))
+    try:
+        for m in page.evaluate("() => Array.from(document.querySelectorAll('a[href^=\"mailto:\"]')).map(a => a.getAttribute('href'))") or []:
+            emails.update(_EMAIL_RE.findall(m))
+    except Exception:
+        pass
+    try:
+        for h in page.evaluate("() => Array.from(document.querySelectorAll('[data-cfemail]')).map(e => e.getAttribute('data-cfemail'))") or []:
+            d = _cf_decode(h)
+            if "@" in d:
+                emails.add(d)
+    except Exception:
+        pass
+    return emails
+
+
+def _render_task(browser, t: dict) -> dict:
+    url = t.get("url", "")
+    rec = {"domain": t.get("domain", ""), "url": url, "reason": t.get("reason", ""), "attempts": 0, "errors": []}
+    for attempt in (1, 2):
+        rec["attempts"] = attempt
+        ctx = browser.new_context()
+        page = None
+        try:
+            page = ctx.new_page()
+            page.set_default_timeout(20_000)
+            resp = page.goto(url, wait_until="domcontentloaded", timeout=45_000)
+            page.wait_for_timeout(1800)
+            rec.update({"status": resp.status if resp else None, "title": page.title(),
+                        "emails": sorted(_page_emails(page)), "final_url": page.url, "ts": time.time()})
+            return rec
+        except Exception as e:
+            rec["errors"].append(str(e)[:240])
+        finally:
+            if page is not None:
+                try:
+                    page.close()
+                except Exception:
+                    pass
+            try:
+                ctx.close()
+            except Exception:
+                pass
+    rec["error"] = rec["errors"][-1] if rec["errors"] else "unknown"
+    return rec
+
+
+def _deep_walk(browser, domain: str, max_pages: int, budget_seconds: int, stop_fn=None) -> list[dict]:
+    from urllib.parse import urlparse
+
+    recs: list[dict] = []
+    dstart = time.time()
+    ctx = browser.new_context()
+    seen: set[str] = set()
+    queue = [f"https://{domain}/"]
+    pages = 0
+    try:
+        while queue and pages < max_pages and (time.time() - dstart) < budget_seconds:
+            if stop_fn is not None and stop_fn():
+                break
+            url = queue.pop(0)
+            path = urlparse(url).path or "/"
+            host = (urlparse(url).hostname or "").lower()
+            if url in seen or any(path.startswith(p) for p in _SKIP_PREFIXES):
+                continue
+            if not (host == domain or host.endswith("." + domain)):
+                continue
+            seen.add(url)
+            rec = {"domain": domain, "url": url, "ts": time.time(), "attempts": 0, "errors": []}
+            for attempt in (1, 2):
+                rec["attempts"] = attempt
+                page = ctx.new_page()
+                try:
+                    page.set_default_timeout(20_000)
+                    resp = page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+                    page.wait_for_timeout(1200)
+                    rec.update({"status": resp.status if resp else None, "title": page.title(),
+                                "emails": sorted(_page_emails(page)), "final_url": page.url, "ts": time.time()})
+                    try:
+                        links = page.evaluate("() => Array.from(document.querySelectorAll('a[href]')).map(a => a.href)") or []
+                    except Exception:
+                        links = []
+                    cands = []
+                    for href in links:
+                        hh = (urlparse(href).hostname or "").lower()
+                        pp = urlparse(href).path or "/"
+                        if (hh == domain or hh.endswith("." + domain)) and href not in seen:
+                            cands.append((0 if _START_RE.search(pp) else 1, href))
+                    cands.sort(key=lambda x: x[0])
+                    for _, href in cands[:20]:
+                        if href not in queue:
+                            queue.append(href)
+                    break
+                except Exception as e:
+                    rec["errors"].append(str(e)[:200])
+                finally:
+                    try:
+                        page.close()
+                    except Exception:
+                        pass
+            if rec.get("errors") and "emails" not in rec:
+                rec["error"] = rec["errors"][-1]
+            recs.append(rec)
+            pages += 1
+    finally:
+        ctx.close()
+    return recs
+
+
+def _init_browser_worker() -> None:
+    global _BROWSER
+    from camoufox.sync_api import Camoufox
+
+    _BROWSER = Camoufox(headless=True, humanize=True, os="linux", locale="en-US").__enter__()
+
+
+def _pool_render(t: dict) -> dict:
+    import os
+
+    rec = _render_task(_BROWSER, t)
+    rec["worker"] = os.getpid()
+    return rec
+
+
+def _pool_deep(task) -> list[dict]:
+    import os
+
+    domain, max_pages, budget = task
+    try:
+        recs = _deep_walk(_BROWSER, domain, max_pages, budget, None)
+    except Exception as e:
+        recs = [{"domain": domain, "url": f"https://{domain}/", "attempts": 2,
+                 "errors": [str(e)[:200]], "error": str(e)[:200], "emails": []}]
+    for rec in recs:
+        rec["worker"] = os.getpid()
+    return recs
+
 
 class MegaCrawler:
     """Wraps the httpx engine + browser-lane queue consumption.
@@ -2771,6 +2925,37 @@ class MegaCrawler:
         except Exception:
             return False
 
+    def _browser_pool(self, n: int):
+        import multiprocessing as mp
+
+        return mp.get_context("fork").Pool(processes=n, initializer=_init_browser_worker)
+
+    def _deposit_rec(self, rec: dict) -> None:
+        if self.engine.graph is None:
+            return
+        src = rec.get("final_url") or rec.get("url", "")
+        for em in rec.get("emails", []) or []:
+            if is_junk_email(em):
+                continue
+            if _reclassify(em, self.engine.seed_domains or set()) in ("generic", "placeholder"):
+                continue
+            try:
+                self.engine.graph.add_edge("page", src, "found_on", "email", em, src)
+            except Exception:
+                pass
+
+    def _record_failures(self, lane: str, rec: dict) -> None:
+        errs = rec.get("errors") or ([rec["error"]] if rec.get("error") else [])
+        for i, err in enumerate(errs, 1):
+            entry = {"ts": time.time(), "lane": lane, "domain": rec.get("domain", ""),
+                     "url": rec.get("url", ""), "attempt": i, "error": str(err)[:300]}
+            try:
+                with open(self.cfg.out_path("failures.jsonl"), "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(entry) + "\n")
+            except Exception:
+                pass
+            log.warning("%s failed %s attempt=%d: %s", lane, rec.get("url", ""), i, str(err)[:160])
+
     def drain_browser_lane(self, max_pages: int = 20) -> dict:
         """Render queued JS pages in fresh contexts; append results.
 
@@ -2793,16 +2978,6 @@ class MegaCrawler:
             log.warning("browser lane import failed: %s", e)
             return stats
 
-        import re as _re
-        email_re = _re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-
-        def cf_decode(hexstr):
-            try:
-                b = bytes.fromhex(hexstr)
-                return "".join(chr(x ^ b[0]) for x in b[1:])
-            except Exception:
-                return ""
-
         targets = []
         for line in lines[:max_pages]:
             try:
@@ -2810,57 +2985,45 @@ class MegaCrawler:
             except Exception:
                 continue
         remaining = lines[max_pages:]
-        with Camoufox(headless=True, humanize=True, os="linux", locale="en-US") as browser:
-            with open(self._browser_results, "a", encoding="utf-8") as fh:
-                for t in targets:
-                    if self.stop_event.is_set():
-                        remaining.insert(0, json.dumps(t))
-                        continue
-                    url = t.get("url", "")
-                    ctx = browser.new_context()
-                    rec = {"domain": t.get("domain", ""), "url": url, "reason": t.get("reason", "")}
-                    try:
-                        page = ctx.new_page()
-                        page.set_default_timeout(20_000)  # bounds evaluate/title hangs, not just goto
-                        resp = page.goto(url, wait_until="domcontentloaded", timeout=45_000)
-                        page.wait_for_timeout(1800)
-                        body = page.inner_text("body")[:25000]
-                        emails = set(email_re.findall(body))
-                        try:
-                            for m in page.evaluate("() => Array.from(document.querySelectorAll('a[href^=\"mailto:\"]')).map(a => a.getAttribute('href'))") or []:
-                                emails.update(email_re.findall(m))
-                        except Exception:
-                            pass
-                        try:
-                            for h in page.evaluate("() => Array.from(document.querySelectorAll('[data-cfemail]')).map(e => e.getAttribute('data-cfemail'))") or []:
-                                d = cf_decode(h)
-                                if "@" in d:
-                                    emails.add(d)
-                        except Exception:
-                            pass
-                        rec.update({"status": resp.status if resp else None, "title": page.title(),
-                                    "emails": sorted(emails), "ts": time.time()})
-                        stats["rendered"] += 1
-                        stats["emails"] += len(emails)
-                        if self.engine.graph is not None:
-                            for em in emails:
-                                if is_junk_email(em):
-                                    continue
-                                if _reclassify(em, self.engine.seed_domains or set()) in ("generic", "placeholder"):
-                                    continue  # generic boxes are not graphed (raw list stays in browser_results)
-                                try:
-                                    self.engine.graph.add_edge("page", page.url, "found_on", "email", em, page.url)
-                                except Exception:
-                                    pass
-                    except Exception as e:  # noqa: BLE001 - record, next page (supervisor rule)
-                        rec["error"] = str(e)[:240]
+        workers = max(1, int(getattr(self.cfg, "browser_workers", 1) or 1))
+        recs = None
+        if workers > 1 and len(targets) > 3 and not self.stop_event.is_set():
+            try:
+                with self._browser_pool(min(workers, len(targets))) as pool:
+                    recs = pool.map(_pool_render, targets)
+            except Exception as e:
+                log.warning("browser lane pool failed (%s); falling back to sequential", e)
+                recs = None
+        with open(self._browser_results, "a", encoding="utf-8") as fh:
+            if recs is not None:
+                for rec in recs:
+                    if rec.get("error"):
                         stats["errors"] += 1
-                        log.warning("browser lane failed %s: %s", url, e)
-                    finally:
-                        ctx.close()
+                        self._record_failures("browser", rec)
+                    else:
+                        stats["rendered"] += 1
+                        stats["emails"] += len(rec.get("emails", []) or [])
+                        self._deposit_rec(rec)
+                    rec.pop("final_url", None)
                     fh.write(json.dumps(rec) + "\n")
                     fh.flush()
-        # rewrite queue with what remains (processed ones are in results)
+            else:
+                with Camoufox(headless=True, humanize=True, os="linux", locale="en-US") as browser:
+                    for t in targets:
+                        if self.stop_event.is_set():
+                            remaining.insert(0, json.dumps(t))
+                            continue
+                        rec = _render_task(browser, t)
+                        if rec.get("error"):
+                            stats["errors"] += 1
+                            self._record_failures("browser", rec)
+                        else:
+                            stats["rendered"] += 1
+                            stats["emails"] += len(rec.get("emails", []) or [])
+                            self._deposit_rec(rec)
+                        rec.pop("final_url", None)
+                        fh.write(json.dumps(rec) + "\n")
+                        fh.flush()
         queue_path.write_text("\n".join(remaining) + ("\n" if remaining else ""), encoding="utf-8")
         log.info("browser lane: rendered=%d emails=%d errors=%d remaining=%d",
                  stats["rendered"], stats["emails"], stats["errors"], len(remaining))
@@ -2920,107 +3083,44 @@ class MegaCrawler:
             return stats
         from camoufox.sync_api import Camoufox
 
-        import re as _re
-        email_re = _re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-        start_re = _re.compile(r"(about|team|contact|career|legal|privacy|terms|manifesto|blog|company|imprint|people|join|author)", _re.I)
-        skip_prefixes = ("/cdn-cgi/", "/wp-admin/", "/wp-login", "/cart", "/checkout", "/login", "/signup", "/register", "/account")
-
-        def cf_dec(hexstr):
-            try:
-                b = bytes.fromhex(hexstr)
-                return "".join(chr(x ^ b[0]) for x in b[1:])
-            except Exception:
-                return ""
-
         results_path = self.cfg.out_path("deep_results.jsonl")
-        with Camoufox(headless=True, humanize=True, os="linux", locale="en-US") as browser:
-            with open(results_path, "a", encoding="utf-8") as fh:
+        workers = max(1, int(getattr(self.cfg, "browser_workers", 1) or 1))
+        per_domain: list[list[dict]] = []
+        if workers > 1 and len(domains) > 1 and not self.stop_event.is_set():
+            try:
+                tasks = [(d, max_pages, budget_seconds) for d in domains]
+                with self._browser_pool(min(workers, len(domains))) as pool:
+                    per_domain = pool.map(_pool_deep, tasks)
+            except Exception as e:
+                log.warning("deep lane pool failed (%s); falling back to sequential", e)
+                per_domain = []
+        if not per_domain:
+            with Camoufox(headless=True, humanize=True, os="linux", locale="en-US") as browser:
                 for domain in domains:
                     if self.stop_event.is_set():
                         break
-                    stats["domains"] += 1
-                    dstart = time.time()
-                    ctx = browser.new_context()
-                    seen: set[str] = set()
-                    queue = [f"https://{domain}/"]
-                    pages = 0
                     try:
-                        while queue and pages < max_pages and (time.time() - dstart) < budget_seconds:
-                            if self.stop_event.is_set():
-                                break
-                            url = queue.pop(0)
-                            from urllib.parse import urlparse as _up
-                            path = _up(url).path or "/"
-                            host = (_up(url).hostname or "").lower()
-                            if url in seen or any(path.startswith(p) for p in skip_prefixes):
-                                continue
-                            if not (host == domain or host.endswith("." + domain)):
-                                continue
-                            seen.add(url)
-                            page = ctx.new_page()
-                            page.set_default_timeout(20_000)
-                            rec = {"domain": domain, "url": url, "ts": time.time()}
-                            try:
-                                resp = page.goto(url, wait_until="domcontentloaded", timeout=30_000)
-                                page.wait_for_timeout(1200)
-                                body = page.inner_text("body")[:30000]
-                                emails = set(email_re.findall(body))
-                                try:
-                                    for m in page.evaluate("() => Array.from(document.querySelectorAll('a[href^=\"mailto:\"]')).map(a => a.getAttribute('href'))") or []:
-                                        emails.update(email_re.findall(m))
-                                except Exception:
-                                    pass
-                                try:
-                                    for h in page.evaluate("() => Array.from(document.querySelectorAll('[data-cfemail]')).map(e => e.getAttribute('data-cfemail'))") or []:
-                                        dd = cf_dec(h)
-                                        if "@" in dd:
-                                            emails.add(dd)
-                                except Exception:
-                                    pass
-                                rec.update({"status": resp.status if resp else None, "title": page.title(),
-                                            "emails": sorted(emails), "ts": time.time()})
-                                stats["emails"] += len(emails)
-                                if self.engine.graph is not None:
-                                    for em in emails:
-                                        if is_junk_email(em):
-                                            continue
-                                        if _reclassify(em, self.engine.seed_domains or set()) in ("generic", "placeholder"):
-                                            continue  # generic boxes are not graphed (raw list stays in deep_results)
-                                        try:
-                                            self.engine.graph.add_edge("page", page.url, "found_on", "email", em, page.url)
-                                        except Exception:
-                                            pass
-                                try:
-                                    links = page.evaluate("() => Array.from(document.querySelectorAll('a[href]')).map(a => a.href)") or []
-                                except Exception:
-                                    links = []
-                                cands = []
-                                for href in links:
-                                    hh = (_up(href).hostname or "").lower()
-                                    pp = _up(href).path or "/"
-                                    if (hh == domain or hh.endswith("." + domain)) and href not in seen:
-                                        cands.append((0 if start_re.search(pp) else 1, href))
-                                cands.sort(key=lambda x: x[0])
-                                for _, href in cands[:20]:
-                                    if href not in queue:
-                                        queue.append(href)
-                            except Exception as e:  # noqa: BLE001 - supervisor rule
-                                rec["error"] = str(e)[:200]
-                                stats["errors"] += 1
-                                log.warning("deep lane %s failed: %s", url, e)
-                            finally:
-                                page.close()
-                            fh.write(json.dumps(rec) + "\n")
-                            fh.flush()
-                            try:
-                                import os as _os
-                                _os.fsync(fh.fileno())
-                            except Exception:
-                                pass
-                            pages += 1
-                            stats["pages"] += 1
-                    finally:
-                        ctx.close()
+                        per_domain.append(_deep_walk(browser, domain, max_pages, budget_seconds,
+                                                     self.stop_event.is_set))
+                    except Exception as e:
+                        rec = {"domain": domain, "url": f"https://{domain}/", "attempts": 2,
+                               "errors": [str(e)[:200]], "error": str(e)[:200], "emails": []}
+                        per_domain.append([rec])
+                        self._record_failures("deep", rec)
+        with open(results_path, "a", encoding="utf-8") as fh:
+            for recs in per_domain:
+                stats["domains"] += 1
+                for rec in recs:
+                    stats["pages"] += 1
+                    if rec.get("error"):
+                        stats["errors"] += 1
+                        self._record_failures("deep", rec)
+                    else:
+                        stats["emails"] += len(rec.get("emails", []) or [])
+                        self._deposit_rec(rec)
+                    rec.pop("final_url", None)
+                    fh.write(json.dumps(rec) + "\n")
+                    fh.flush()
         return stats
 
     # -- one orchestration cycle -------------------------------------------
@@ -3142,6 +3242,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--graph-expand-depth", type=int, default=0, dest="graph_expand_depth", help="relationship-walk depth over graph (0=off)")
     p.add_argument("--no-graph", action="store_true", help="disable graph store")
     p.add_argument("--workers", type=int, default=None)
+    p.add_argument("--browser-workers", type=int, default=None, dest="browser_workers",
+                   help="parallel Camoufox processes for browser/deep lanes (default 3)")
     p.add_argument("--max-pages", type=int, default=None, dest="max_pages")
     p.add_argument("--max-depth", type=int, default=None, dest="max_depth")
     p.add_argument("--delay", type=float, default=None)
@@ -3175,6 +3277,8 @@ def collect_domains(args, cfg: CrawlConfig) -> list[str]:
 def apply_args(cfg: CrawlConfig, args) -> None:
     if args.workers:
         cfg.workers = args.workers
+    if getattr(args, "browser_workers", None):
+        cfg.browser_workers = args.browser_workers
     if args.max_pages:
         cfg.max_pages_per_domain = args.max_pages
     if args.max_depth is not None:
@@ -3345,7 +3449,7 @@ def _read_stats(out_dir: Path) -> dict:
             stats["graph_error"] = str(e)[:160]
     # lane output files + last reorganisation (so assessment never needs raw SQL)
     files: dict[str, int] = {}
-    for name in ("results.jsonl", "deep_results.jsonl", "browser_results.jsonl", "browser_queue.jsonl"):
+    for name in ("results.jsonl", "deep_results.jsonl", "browser_results.jsonl", "browser_queue.jsonl", "failures.jsonl"):
         p = out_dir / name
         if p.exists():
             files[name] = sum(1 for l in p.read_text(errors="ignore").splitlines() if l.strip())

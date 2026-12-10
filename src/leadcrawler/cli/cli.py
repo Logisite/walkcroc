@@ -47,6 +47,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--graph-expand-depth", type=int, default=0, dest="graph_expand_depth", help="relationship-walk depth over graph (0=off)")
     p.add_argument("--no-graph", action="store_true", help="disable graph store")
     p.add_argument("--workers", type=int, default=None)
+    p.add_argument("--browser-workers", type=int, default=None, dest="browser_workers",
+                   help="parallel Camoufox processes for browser/deep lanes (default 3)")
     p.add_argument("--max-pages", type=int, default=None, dest="max_pages")
     p.add_argument("--max-depth", type=int, default=None, dest="max_depth")
     p.add_argument("--delay", type=float, default=None)
@@ -80,6 +82,8 @@ def collect_domains(args, cfg: CrawlConfig) -> list[str]:
 def apply_args(cfg: CrawlConfig, args) -> None:
     if args.workers:
         cfg.workers = args.workers
+    if getattr(args, "browser_workers", None):
+        cfg.browser_workers = args.browser_workers
     if args.max_pages:
         cfg.max_pages_per_domain = args.max_pages
     if args.max_depth is not None:

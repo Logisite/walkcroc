@@ -62,7 +62,7 @@ def _read_stats(out_dir: Path) -> dict:
             stats["graph_error"] = str(e)[:160]
     # lane output files + last reorganisation (so assessment never needs raw SQL)
     files: dict[str, int] = {}
-    for name in ("results.jsonl", "deep_results.jsonl", "browser_results.jsonl", "browser_queue.jsonl"):
+    for name in ("results.jsonl", "deep_results.jsonl", "browser_results.jsonl", "browser_queue.jsonl", "failures.jsonl"):
         p = out_dir / name
         if p.exists():
             files[name] = sum(1 for l in p.read_text(errors="ignore").splitlines() if l.strip())
