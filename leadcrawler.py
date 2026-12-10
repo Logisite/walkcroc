@@ -79,8 +79,8 @@ class CrawlConfig:
     deep_max_pages: int = 15             # per-domain page cap for the deep lane
     browser_workers: int = 3             # parallel Camoufox processes for browser/deep lanes (own device each)
     deepen_pass: bool = True             # second, deeper HTTP pass over domains that yielded emails
-    deepen_max_pages: int = 60           # page cap for the deepen pass
-    deepen_max_depth: int = 10           # link depth for the deepen pass (pass 1 uses max_depth=3)
+    deepen_max_pages: int = 80           # page cap for the deepen pass
+    deepen_max_depth: int = 25           # link depth for the deepen pass (pass 1 uses max_depth=3)
     intel_registries: bool = False
     intel_dns: bool = False
     intel_hn: bool = False
