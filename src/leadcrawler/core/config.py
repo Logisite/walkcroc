@@ -1,0 +1,142 @@
+"""Configuration for the internship lead crawler.
+
+All tunables live here so worker behaviour can be changed in one place:
+concurrency, per-domain pacing, page/depth caps, retry policy, output
+locations, and the polite-crawl defaults (robots respect, no proxy).
+
+The crawler deliberately has **no proxy support enabled by default**: the
+fleet runs with direct egress. A proxy URL may be supplied explicitly,
+but nothing in this codebase routes through the local proxy from
+Movement 16 unless the operator asks for it.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+PROJECT_ROOT = Path(os.environ.get("INTERNSHIP_ROOT", "./internship-data"))
+DEFAULT_OUT_DIR = PROJECT_ROOT / "leads" / "crawl-output"
+
+
+@dataclass
+class CrawlConfig:
+    """Runtime configuration for one crawl run."""
+
+    # --- output locations (append-only; safe to resume into same dir) ---
+    out_dir: Path = DEFAULT_OUT_DIR
+    results_name: str = "results.jsonl"      # one JSON object per fetched page
+    log_name: str = "crawler.log"
+    db_name: str = "frontier.db"             # SQLite resume/dedupe state
+    stop_name: str = "STOP"                  # touch to stop gracefully
+
+    # --- concurrency / pacing ---
+    workers: int = 16                        # domain-level worker threads
+    delay_seconds: float = 0.8               # min delay between pages of same domain
+    per_domain_concurrency: int = 1          # pages of one domain fetched in parallel (1 = sequential, polite)
+
+    # --- crawl shape ---
+    max_pages_per_domain: int = 10
+    max_depth: int = 2                       # homepage=0, followed links=1, their links=2
+    domain_time_budget: int = 120            # seconds per domain, hard cap
+    max_domains_per_cycle: int = 40          # continuous mode batch size
+    cycle_sleep_seconds: int = 300           # pause between continuous cycles
+
+    # --- fetch policy ---
+    timeout_seconds: float = 25.0
+    max_bytes: int = 2_000_000               # response size cap per page
+    max_retries: int = 2                     # on 429/5xx/timeout
+    backoff_base: float = 1.0                # seconds; exponential with jitter in fetcher
+    respect_robots: bool = True
+    user_agent: str = (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/126.0 Safari/537.36 internship-lead-crawler/1.0"
+    )
+    proxy_url: str | None = None             # deliberately unused unless set
+
+    # --- seeds ---
+    seed_sources: tuple[str, ...] = ("project",)
+    with_crtsh: bool = False
+    with_commoncrawl: bool = False
+
+    # --- intel modules + graph store (opt-in per run via CLI flags) ---
+    use_graph: bool = True
+    graph_name: str = "graph.db"
+    intel_github: bool = False
+    intel_registries: bool = False
+    intel_dns: bool = False
+    intel_hn: bool = False
+    intel_archive: bool = False
+    github_mode: str = "api"             # api | clone | both (clone = no API hammering)
+    graph_expand_depth: int = 0          # 0 = deposit only, >0 = relationship walking
+    graph_expand_cap: int = 40           # max new nodes per domain from expansion
+
+    # --- extraction ---
+    follow_priority_re: str = (
+        r"(about|team|contact|career|legal|privacy|terms|manifesto|blog|"
+        r"company|imprint|people|join|author|whitepaper|research)"
+    )
+    skip_path_prefixes: tuple[str, ...] = (
+        "/cdn-cgi/", "/wp-admin/", "/wp-login", "/cart", "/checkout",
+        "/login", "/signup", "/signin", "/sign-up", "/register", "/account",
+        "/logout", "/search?", "/tag/", "/category/",
+    )
+
+    def out_path(self, name: str) -> Path:
+        return self.out_dir / name
+
+    def ensure_dirs(self) -> None:
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+
+
+# Localparts that mark a mailbox as a functional/generic inbox rather than
+# a named person. Compared against the part before '@' (and before '+').
+GENERIC_LOCALPARTS = frozenset({
+    "info", "contact", "hello", "hi", "hey", "team", "office", "support",
+    "help", "sales", "marketing", "careers", "jobs", "job", "hiring",
+    "recruiting", "recruitment", "talent", "hr", "admin", "noreply",
+    "no-reply", "donotreply", "webmaster", "postmaster", "abuse",
+    "security", "privacy", "legal", "press", "media", "pr", "inquiries",
+    "enquiries", "general", "hello+", "founders", "founding", "apply",
+    "applications", "work", "join", "joinus", "hello-team", "crew",
+    "dmarc-reports", "dmarc", "post", "mail", "email", "inbox",
+    "customerservice", "customer-service", "service", "services",
+    "billing", "accounts", "orders", "shop", "store",
+    "policy", "policies", "terms", "website", "finance", "available",
+    "maintained", "domains", "inquiries", "enquiry", "general", "office",
+    "studio", "agency", "team-mail", "hello-team",
+    "agent", "engineering", "getintouch", "get-in-touch", "live", "program",
+    "programme", "strategies", "strategy", "more", "authenticity",
+})
+
+# Domains that appear in demo/placeholder content. Addresses at these are
+# never filed as real leads.
+PLACEHOLDER_DOMAINS = frozenset({
+    "example.com", "example.org", "example.net", "example.edu",
+    "acme.com", "acme.org", "acme.inc", "domain.com", "yourdomain.com",
+    "company.com", "test.com", "localhost",
+})
+
+# Freemail domains: a personal address here can still be a real person's
+# mailbox (founders use Gmail), so they are classified "personal_freemail"
+# rather than third-party.
+FREEMAIL_DOMAINS = frozenset({
+    "gmail.com", "googlemail.com", "icloud.com", "me.com", "protonmail.com",
+    "proton.me", "outlook.com", "hotmail.com", "yahoo.com", "aol.com",
+})
+
+
+def load_config_from_env() -> CrawlConfig:
+    """Build a config, letting a few env vars override for ops convenience."""
+    cfg = CrawlConfig()
+    if v := os.environ.get("CRAWLER_WORKERS"):
+        try:
+            cfg.workers = max(1, int(v))
+        except ValueError:
+            pass
+    if v := os.environ.get("CRAWLER_OUT_DIR"):
+        cfg.out_dir = Path(v)
+    if v := os.environ.get("CRAWLER_PROXY_URL"):
+        cfg.proxy_url = v
+    return cfg
