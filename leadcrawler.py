@@ -1116,6 +1116,22 @@ def domains_from_hn_emails(root: Path) -> set[str]:
     return out
 
 
+# HN/thread discovery scrapes every domain-like token from comments,
+# including commenters' big-tech employers (amd.com alone brought 1,438
+# ROCm contributor emails into the graph as "on-seed"). These registrable
+# domains can never be 1-50 person startup leads: filtered at read time.
+_BIGTECH_DENYLIST = {
+    "amd.com", "nvidia.com", "intel.com", "google.com", "alphabet.com",
+    "microsoft.com", "amazon.com", "aws.amazon.com", "apple.com", "meta.com",
+    "facebook.com", "netflix.com", "cloudflare.com", "oracle.com", "ibm.com",
+    "salesforce.com", "adobe.com", "cisco.com", "broadcom.com", "qualcomm.com",
+    "samsung.com", "huawei.com", "tencent.com", "alibaba.com", "bytedance.com",
+    "openai.com", "anthropic.com", "github.com", "gitlab.com", "stackoverflow.com",
+    "wikipedia.org", "youtube.com", "twitter.com", "x.com", "linkedin.com",
+    "reddit.com", "news.ycombinator.com", "producthunt.com", "techcrunch.com",
+}
+
+
 def discovered_domains(root: Path) -> set[str]:
     """Domains appended by discover_domains.py (leads/discovered-domains.tsv)."""
     tsv = root / "leads" / "discovered-domains.tsv"
@@ -1123,7 +1139,9 @@ def discovered_domains(root: Path) -> set[str]:
     if tsv.exists():
         for line in tsv.read_text(errors="ignore").splitlines():
             if line.strip():
-                out.add(_registrable(line.split("\t")[0].strip()))
+                d = _registrable(line.split("\t")[0].strip())
+                if d not in _BIGTECH_DENYLIST:
+                    out.add(d)
     return out
 
 
@@ -1132,7 +1150,7 @@ def project_domains(root: Path, include_hn: bool = True) -> list[str]:
     if include_hn:
         domains |= domains_from_hn_emails(root)
     domains |= discovered_domains(root)
-    return sorted(domains)
+    return sorted(d for d in domains if d not in _BIGTECH_DENYLIST)
 
 
 def _get_json(url: str, timeout: int = 40):
@@ -1449,7 +1467,8 @@ def collect_local_repo(graph, path, label: str, source: str = "", header_sweep: 
                 # same noise guard as commit mining: header sweeps harvest
                 # demo fixtures (example.com/test/org addresses in test data)
                 dom = email.partition("@")[2].lower()
-                if dom in {"example.com", "example.test", "example.org", "example.net", "acme.com"}:
+                if dom in {"example.com", "example.test", "example.org", "example.net", "acme.com"} \
+                        or dom.rsplit(".", 1)[-1] in {"example", "test", "invalid", "localhost"}:
                     stats["noise_skipped"] += 1
                     continue
                 if not _on_seed(email):
@@ -2021,6 +2040,13 @@ def is_junk_email(email: str) -> bool:
         return True
     if dom in {"example.com", "example.test", "example.org", "example.net", "acme.com"}:
         return True
+    # reserved TLDs used as demo fixtures (portal.example, x.test, ...)
+    if dom.rsplit(".", 1)[-1] in {"example", "test", "invalid", "localhost"}:
+        return True
+    # DMARC validation mailboxes from DNS intel: dmarc@..., xxx@dmarc.*,
+    # xxx@*.dmarcanalyzer.com — plumbing, never people
+    if local.split("+")[0] == "dmarc" or any(p.startswith("dmarc") for p in dom.split(".")):
+        return True
     return False
 
 
@@ -2135,8 +2161,11 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict:
         seeds = {s.lower().removeprefix("www.") for s in seed_domains}
         for nid, label, props_json in rows:
             srcs = sources.get(nid, [])
+            # match bare "github" too: clone-lane sources also appear as
+            # "github:Owner/repo" / "github:Owner/repo:HEAD:path" (no .com),
+            # which evaded the earlier github.com-only check (terrchen@ case)
             noise_only = bool(srcs) and all(
-                ("github.com" in s or "npmjs.com" in s or "gitee.com" in s) for s in srcs)
+                ("github" in s or "npmjs" in s or "gitee" in s) for s in srcs)
             if is_junk_email(label) or (noise_only and not on_target(label, seeds)):
                 graph._conn.execute("DELETE FROM edges WHERE dst=? OR src=?", (nid, nid))
                 graph._conn.execute("DELETE FROM nodes WHERE id=?", (nid,))

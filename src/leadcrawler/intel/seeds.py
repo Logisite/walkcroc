@@ -80,6 +80,22 @@ def domains_from_hn_emails(root: Path) -> set[str]:
     return out
 
 
+# HN/thread discovery scrapes every domain-like token from comments,
+# including commenters' big-tech employers (amd.com alone brought 1,438
+# ROCm contributor emails into the graph as "on-seed"). These registrable
+# domains can never be 1-50 person startup leads: filtered at read time.
+_BIGTECH_DENYLIST = {
+    "amd.com", "nvidia.com", "intel.com", "google.com", "alphabet.com",
+    "microsoft.com", "amazon.com", "aws.amazon.com", "apple.com", "meta.com",
+    "facebook.com", "netflix.com", "cloudflare.com", "oracle.com", "ibm.com",
+    "salesforce.com", "adobe.com", "cisco.com", "broadcom.com", "qualcomm.com",
+    "samsung.com", "huawei.com", "tencent.com", "alibaba.com", "bytedance.com",
+    "openai.com", "anthropic.com", "github.com", "gitlab.com", "stackoverflow.com",
+    "wikipedia.org", "youtube.com", "twitter.com", "x.com", "linkedin.com",
+    "reddit.com", "news.ycombinator.com", "producthunt.com", "techcrunch.com",
+}
+
+
 def discovered_domains(root: Path) -> set[str]:
     """Domains appended by discover_domains.py (leads/discovered-domains.tsv)."""
     tsv = root / "leads" / "discovered-domains.tsv"
@@ -87,7 +103,9 @@ def discovered_domains(root: Path) -> set[str]:
     if tsv.exists():
         for line in tsv.read_text(errors="ignore").splitlines():
             if line.strip():
-                out.add(_registrable(line.split("\t")[0].strip()))
+                d = _registrable(line.split("\t")[0].strip())
+                if d not in _BIGTECH_DENYLIST:
+                    out.add(d)
     return out
 
 
@@ -96,7 +114,7 @@ def project_domains(root: Path, include_hn: bool = True) -> list[str]:
     if include_hn:
         domains |= domains_from_hn_emails(root)
     domains |= discovered_domains(root)
-    return sorted(domains)
+    return sorted(d for d in domains if d not in _BIGTECH_DENYLIST)
 
 
 def _get_json(url: str, timeout: int = 40):

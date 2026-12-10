@@ -236,7 +236,8 @@ def collect_local_repo(graph, path, label: str, source: str = "", header_sweep: 
                 # same noise guard as commit mining: header sweeps harvest
                 # demo fixtures (example.com/test/org addresses in test data)
                 dom = email.partition("@")[2].lower()
-                if dom in {"example.com", "example.test", "example.org", "example.net", "acme.com"}:
+                if dom in {"example.com", "example.test", "example.org", "example.net", "acme.com"} \
+                        or dom.rsplit(".", 1)[-1] in {"example", "test", "invalid", "localhost"}:
                     stats["noise_skipped"] += 1
                     continue
                 if not _on_seed(email):

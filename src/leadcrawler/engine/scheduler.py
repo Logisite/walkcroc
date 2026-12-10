@@ -49,6 +49,13 @@ def is_junk_email(email: str) -> bool:
         return True
     if dom in {"example.com", "example.test", "example.org", "example.net", "acme.com"}:
         return True
+    # reserved TLDs used as demo fixtures (portal.example, x.test, ...)
+    if dom.rsplit(".", 1)[-1] in {"example", "test", "invalid", "localhost"}:
+        return True
+    # DMARC validation mailboxes from DNS intel: dmarc@..., xxx@dmarc.*,
+    # xxx@*.dmarcanalyzer.com — plumbing, never people
+    if local.split("+")[0] == "dmarc" or any(p.startswith("dmarc") for p in dom.split(".")):
+        return True
     return False
 
 
@@ -163,8 +170,11 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict:
         seeds = {s.lower().removeprefix("www.") for s in seed_domains}
         for nid, label, props_json in rows:
             srcs = sources.get(nid, [])
+            # match bare "github" too: clone-lane sources also appear as
+            # "github:Owner/repo" / "github:Owner/repo:HEAD:path" (no .com),
+            # which evaded the earlier github.com-only check (terrchen@ case)
             noise_only = bool(srcs) and all(
-                ("github.com" in s or "npmjs.com" in s or "gitee.com" in s) for s in srcs)
+                ("github" in s or "npmjs" in s or "gitee" in s) for s in srcs)
             if is_junk_email(label) or (noise_only and not on_target(label, seeds)):
                 graph._conn.execute("DELETE FROM edges WHERE dst=? OR src=?", (nid, nid))
                 graph._conn.execute("DELETE FROM nodes WHERE id=?", (nid,))
