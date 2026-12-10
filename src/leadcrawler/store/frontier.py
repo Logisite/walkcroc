@@ -87,6 +87,16 @@ class Frontier:
             )
             self._conn.commit()
 
+    def reopen_domain(self, domain: str) -> None:
+        """Reset a finished domain to pending and forget its visited URLs,
+        so a deeper second pass re-walks the tree with larger caps."""
+        with self._lock:
+            self._conn.execute("DELETE FROM visited WHERE domain=?", (domain,))
+            self._conn.execute(
+                "UPDATE domains SET status='pending', updated_at=? WHERE domain=?",
+                (time.time(), domain))
+            self._conn.commit()
+
     # -- urls ------------------------------------------------------------
     def seen(self, url: str) -> bool:
         with self._lock:

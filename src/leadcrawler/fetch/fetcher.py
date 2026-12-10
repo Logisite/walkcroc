@@ -47,7 +47,9 @@ class Fetcher:
     def _client(self) -> httpx.Client:
         client = getattr(_local, "client", None)
         if client is None:
-            limits = httpx.Limits(max_connections=2, max_keepalive_connections=1)
+            # 8 connections: per-domain fetching stays sequential+polite
+            # (delay + robots), the pool just stops serialising 10 workers
+            limits = httpx.Limits(max_connections=8, max_keepalive_connections=4)
             timeout = httpx.Timeout(
                 connect=min(10.0, self.cfg.timeout_seconds),
                 read=self.cfg.timeout_seconds,

@@ -77,6 +77,9 @@ class CrawlConfig:
     clone_lane: bool = False             # full-clone mining lane (inside mega, not a separate script)
     deep_lane: bool = True               # Camoufox deep walks inside mega (former deep_crawler)
     deep_max_pages: int = 15             # per-domain page cap for the deep lane
+    deepen_pass: bool = True             # second, deeper HTTP pass over domains that yielded emails
+    deepen_max_pages: int = 45           # page cap for the deepen pass
+    deepen_max_depth: int = 4            # link depth for the deepen pass (pass 1 uses max_depth)
     intel_registries: bool = False
     intel_dns: bool = False
     intel_hn: bool = False
@@ -597,7 +600,9 @@ class Fetcher:
     def _client(self) -> httpx.Client:
         client = getattr(_local, "client", None)
         if client is None:
-            limits = httpx.Limits(max_connections=2, max_keepalive_connections=1)
+            # 8 connections: per-domain fetching stays sequential+polite
+            # (delay + robots), the pool just stops serialising 10 workers
+            limits = httpx.Limits(max_connections=8, max_keepalive_connections=4)
             timeout = httpx.Timeout(
                 connect=min(10.0, self.cfg.timeout_seconds),
                 read=self.cfg.timeout_seconds,
@@ -764,6 +769,16 @@ class Frontier:
                 "UPDATE domains SET status=?, pages=?, emails_found=?, updated_at=? WHERE domain=?",
                 ("done" if ok else "failed", pages, emails_found, time.time(), domain),
             )
+            self._conn.commit()
+
+    def reopen_domain(self, domain: str) -> None:
+        """Reset a finished domain to pending and forget its visited URLs,
+        so a deeper second pass re-walks the tree with larger caps."""
+        with self._lock:
+            self._conn.execute("DELETE FROM visited WHERE domain=?", (domain,))
+            self._conn.execute(
+                "UPDATE domains SET status='pending', updated_at=? WHERE domain=?",
+                (time.time(), domain))
             self._conn.commit()
 
     # -- urls ------------------------------------------------------------
@@ -1193,10 +1208,21 @@ def crtsh_expand(domains: list[str], timeout: int = 45) -> list[str]:
     return sorted(found)
 
 
+_CC_INDEX_CACHE: str | None = None
+_CC_INDEX_TRIED = False
+
+
 def commoncrawl_latest_index() -> str | None:
+    # cached process-wide: the per-domain CC fallback in engine seeds would
+    # otherwise re-fetch collinfo.json for every no-sitemap domain
+    global _CC_INDEX_CACHE, _CC_INDEX_TRIED
+    if _CC_INDEX_TRIED:
+        return _CC_INDEX_CACHE
+    _CC_INDEX_TRIED = True
     try:
         coll = _get_json("https://index.commoncrawl.org/collinfo.json", timeout=30)
-        return coll[0]["id"] if coll else None
+        _CC_INDEX_CACHE = coll[0]["id"] if coll else None
+        return _CC_INDEX_CACHE
     except Exception as e:  # noqa: BLE001
         log.debug("commoncrawl collinfo failed: %s", e)
         return None
@@ -2365,16 +2391,31 @@ class Crawler:
         return (p.hostname or "").lower()
 
     def _seed_urls(self, domain: str, origin: str) -> list[tuple[int, str, int]]:
-        """(priority, url, depth) seeds: homepage, sitemap, commoncrawl."""
+        """(priority, url, depth) seeds: homepage, sitemap (capped), commoncrawl.
+
+        Sitemap is capped at 20 seeds (priority-path URLs first): uncapped
+        sitemaps (up to 400 queued) starved homepage-link BFS of the page
+        budget, leaving depth>=2 at ~1% of pages. The cap frees budget for
+        the actual link tree while keeping the highest-value sitemap pages.
+        Domains with <5 sitemap URLs fall back to Common Crawl index seeds.
+        """
         seeds: list[tuple[int, str, int]] = [(100, origin + "/", 0)]
-        if self.cfg.respect_robots:
-            pass  # robots enforced at fetch time below
+        sm_urls: list[str] = []
         try:
-            for u in discover_sitemap_urls(origin, self.fetcher.fetch_text):
-                pri = 80 if self._priority_re.search(u) else 40
-                seeds.append((pri, u, 1))
+            sm_urls = discover_sitemap_urls(origin, self.fetcher.fetch_text)
         except Exception as e:  # noqa: BLE001
             log.debug("sitemap discovery failed for %s: %s", domain, e)
+        sm_urls.sort(key=lambda u: (0 if self._priority_re.search(u) else 1, u))
+        for u in sm_urls[:20]:
+            pri = 80 if self._priority_re.search(u) else 40
+            seeds.append((pri, u, 1))
+        if len(sm_urls) < 5 and domain not in self.cc_seed_urls:
+            try:
+                idx = seedlib.commoncrawl_latest_index()
+                if idx:
+                    self.cc_seed_urls[domain] = seedlib.commoncrawl_seed_urls(domain, index=idx, limit=20)
+            except Exception as e:  # noqa: BLE001 - CC is a fallback, never fatal
+                log.debug("commoncrawl seeds failed for %s: %s", domain, e)
         for u in self.cc_seed_urls.get(domain, []):
             seeds.append((60 if self._priority_re.search(u) else 30, u, 1))
         return seeds
@@ -2955,6 +2996,30 @@ class MegaCrawler:
         stats = {"domains": len(summaries),
                  "pages": sum(s.pages for s in summaries),
                  "emails": sum(len(s.emails) for s in summaries)}
+        # Deepen pass: domains that yielded emails are proven fertile, so
+        # re-walk them deeper (more pages, depth+1) to reach author/team
+        # branches pass 1's caps cut off. Zero-yield domains stay cheap.
+        # (HTTP lane only; the browser lane still re-walks everything.)
+        if getattr(self.cfg, "deepen_pass", False):
+            yielding = [s.domain for s in summaries if s.emails and not s.skipped_done]
+            if yielding:
+                log.info("deepen pass: re-walking %d yielding domains (max_pages=%d depth=%d)",
+                         len(yielding), self.cfg.deepen_max_pages, self.cfg.deepen_max_depth)
+                for d in yielding:
+                    self.engine.frontier.reopen_domain(d)
+                old_pages, old_depth = self.cfg.max_pages_per_domain, self.cfg.max_depth
+                try:
+                    self.cfg.max_pages_per_domain = self.cfg.deepen_max_pages
+                    self.cfg.max_depth = self.cfg.deepen_max_depth
+                    summaries2 = self.engine.crawl_domains(yielding)
+                finally:
+                    self.cfg.max_pages_per_domain, self.cfg.max_depth = old_pages, old_depth
+                stats["deepen"] = {"domains": len(summaries2),
+                                   "pages": sum(s.pages for s in summaries2),
+                                   "emails": sum(len(s.emails) for s in summaries2)}
+                stats["pages"] += stats["deepen"]["pages"]
+                stats["emails"] += stats["deepen"]["emails"]
+                summaries = summaries + summaries2
         if self._browser_lane_available():
             # drain cap raised from 20: HTTP queues js_empty/failed pages
             # faster than 20/cycle, so the old cap grew the backlog forever

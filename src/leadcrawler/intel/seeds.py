@@ -145,10 +145,21 @@ def crtsh_expand(domains: list[str], timeout: int = 45) -> list[str]:
     return sorted(found)
 
 
+_CC_INDEX_CACHE: str | None = None
+_CC_INDEX_TRIED = False
+
+
 def commoncrawl_latest_index() -> str | None:
+    # cached process-wide: the per-domain CC fallback in engine seeds would
+    # otherwise re-fetch collinfo.json for every no-sitemap domain
+    global _CC_INDEX_CACHE, _CC_INDEX_TRIED
+    if _CC_INDEX_TRIED:
+        return _CC_INDEX_CACHE
+    _CC_INDEX_TRIED = True
     try:
         coll = _get_json("https://index.commoncrawl.org/collinfo.json", timeout=30)
-        return coll[0]["id"] if coll else None
+        _CC_INDEX_CACHE = coll[0]["id"] if coll else None
+        return _CC_INDEX_CACHE
     except Exception as e:  # noqa: BLE001
         log.debug("commoncrawl collinfo failed: %s", e)
         return None

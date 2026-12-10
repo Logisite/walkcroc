@@ -41,6 +41,7 @@ from ..intel import github as github_intel
 from ..intel import hn as hn_intel
 from ..intel import registries as registry_intel
 from ..intel import graphwalk
+from ..intel import seeds as seedlib
 from .scheduler import is_junk_email, prioritise, reorganise
 
 log = logging.getLogger(__name__)
@@ -140,16 +141,31 @@ class Crawler:
         return (p.hostname or "").lower()
 
     def _seed_urls(self, domain: str, origin: str) -> list[tuple[int, str, int]]:
-        """(priority, url, depth) seeds: homepage, sitemap, commoncrawl."""
+        """(priority, url, depth) seeds: homepage, sitemap (capped), commoncrawl.
+
+        Sitemap is capped at 20 seeds (priority-path URLs first): uncapped
+        sitemaps (up to 400 queued) starved homepage-link BFS of the page
+        budget, leaving depth>=2 at ~1% of pages. The cap frees budget for
+        the actual link tree while keeping the highest-value sitemap pages.
+        Domains with <5 sitemap URLs fall back to Common Crawl index seeds.
+        """
         seeds: list[tuple[int, str, int]] = [(100, origin + "/", 0)]
-        if self.cfg.respect_robots:
-            pass  # robots enforced at fetch time below
+        sm_urls: list[str] = []
         try:
-            for u in discover_sitemap_urls(origin, self.fetcher.fetch_text):
-                pri = 80 if self._priority_re.search(u) else 40
-                seeds.append((pri, u, 1))
+            sm_urls = discover_sitemap_urls(origin, self.fetcher.fetch_text)
         except Exception as e:  # noqa: BLE001
             log.debug("sitemap discovery failed for %s: %s", domain, e)
+        sm_urls.sort(key=lambda u: (0 if self._priority_re.search(u) else 1, u))
+        for u in sm_urls[:20]:
+            pri = 80 if self._priority_re.search(u) else 40
+            seeds.append((pri, u, 1))
+        if len(sm_urls) < 5 and domain not in self.cc_seed_urls:
+            try:
+                idx = seedlib.commoncrawl_latest_index()
+                if idx:
+                    self.cc_seed_urls[domain] = seedlib.commoncrawl_seed_urls(domain, index=idx, limit=20)
+            except Exception as e:  # noqa: BLE001 - CC is a fallback, never fatal
+                log.debug("commoncrawl seeds failed for %s: %s", domain, e)
         for u in self.cc_seed_urls.get(domain, []):
             seeds.append((60 if self._priority_re.search(u) else 30, u, 1))
         return seeds

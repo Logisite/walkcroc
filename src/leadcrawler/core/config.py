@@ -69,6 +69,9 @@ class CrawlConfig:
     clone_lane: bool = False             # full-clone mining lane (inside mega, not a separate script)
     deep_lane: bool = True               # Camoufox deep walks inside mega (former deep_crawler)
     deep_max_pages: int = 15             # per-domain page cap for the deep lane
+    deepen_pass: bool = True             # second, deeper HTTP pass over domains that yielded emails
+    deepen_max_pages: int = 45           # page cap for the deepen pass
+    deepen_max_depth: int = 4            # link depth for the deepen pass (pass 1 uses max_depth)
     intel_registries: bool = False
     intel_dns: bool = False
     intel_hn: bool = False

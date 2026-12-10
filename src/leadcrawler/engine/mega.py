@@ -322,6 +322,30 @@ class MegaCrawler:
         stats = {"domains": len(summaries),
                  "pages": sum(s.pages for s in summaries),
                  "emails": sum(len(s.emails) for s in summaries)}
+        # Deepen pass: domains that yielded emails are proven fertile, so
+        # re-walk them deeper (more pages, depth+1) to reach author/team
+        # branches pass 1's caps cut off. Zero-yield domains stay cheap.
+        # (HTTP lane only; the browser lane still re-walks everything.)
+        if getattr(self.cfg, "deepen_pass", False):
+            yielding = [s.domain for s in summaries if s.emails and not s.skipped_done]
+            if yielding:
+                log.info("deepen pass: re-walking %d yielding domains (max_pages=%d depth=%d)",
+                         len(yielding), self.cfg.deepen_max_pages, self.cfg.deepen_max_depth)
+                for d in yielding:
+                    self.engine.frontier.reopen_domain(d)
+                old_pages, old_depth = self.cfg.max_pages_per_domain, self.cfg.max_depth
+                try:
+                    self.cfg.max_pages_per_domain = self.cfg.deepen_max_pages
+                    self.cfg.max_depth = self.cfg.deepen_max_depth
+                    summaries2 = self.engine.crawl_domains(yielding)
+                finally:
+                    self.cfg.max_pages_per_domain, self.cfg.max_depth = old_pages, old_depth
+                stats["deepen"] = {"domains": len(summaries2),
+                                   "pages": sum(s.pages for s in summaries2),
+                                   "emails": sum(len(s.emails) for s in summaries2)}
+                stats["pages"] += stats["deepen"]["pages"]
+                stats["emails"] += stats["deepen"]["emails"]
+                summaries = summaries + summaries2
         if self._browser_lane_available():
             # drain cap raised from 20: HTTP queues js_empty/failed pages
             # faster than 20/cycle, so the old cap grew the backlog forever
