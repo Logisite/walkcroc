@@ -25,7 +25,8 @@ ORDER = [
     "fetch/sitemap.py", "intel/seeds.py", "intel/github.py",
     "intel/registries.py", "intel/dns.py", "intel/hn.py", "intel/archive.py",
     "intel/graphwalk.py", "engine/scheduler.py", "engine/engine.py",
-    "engine/mega.py", "cli/cli.py", "cli/console.py",
+    "engine/mega.py", "cli/cli.py", "cli/stats.py", "cli/ops.py",
+    "cli/run.py", "cli/tools.py", "cli/watch.py", "cli/console.py",
 ]
 SHIMS = {  # section -> alias used by engine/mega call sites
     "intel/seeds.py": "seedlib",
@@ -42,6 +43,7 @@ INDENTED = [
     ("from ..core.config import load_config_from_env", "pass  # load_config_from_env: global"),
     ("from ..engine.mega import MegaCrawler", "pass  # MegaCrawler: global"),
     ("from .cli import main as engine_main", "engine_main = _cli_main"),
+    ("from .stats import _default_out_dir", "pass  # _default_out_dir: global"),
     ("from .cli import apply_args, build_parser as engine_parser, collect_domains",
      "engine_parser = _cli_build_parser  # apply_args/collect_domains: globals"),
 ]
@@ -69,7 +71,7 @@ def clean(rel: str, text: str) -> str:
             continue  # top-level intra-package import: name is global now
         if stripped.startswith("from __future__"):
             continue
-        if rel == "cli/console.py" and "TOOLS_DIR = Path(__file__).resolve().parents[2]" in line:
+        if "TOOLS_DIR = Path(__file__).resolve().parents[2]" in line:
             line = line.replace(".parents[2]", ".parent")  # single file lives in tools/crawler/
         out.append(line)
     return "\n".join(out)

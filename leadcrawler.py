@@ -3384,36 +3384,17 @@ _cli_main = main  # console section below overrides `main`
 _cli_build_parser = build_parser
 
 # ======================================================================
-# SECTION: cli/console.py
+# SECTION: cli/stats.py
 # ======================================================================
 
-"""Operator console: subcommand CLI over the engine + discovery + registry.
+"""Stats, emails and tree commands: assessment without raw SQL."""
 
-    leadcrawler crawl    [--from-project] [--domains-file F] [--domain D...]
-    leadcrawler discover [--sources yc,hn,hn-show,outbound,crtsh,gh-trending]
-    leadcrawler registry
-    leadcrawler stats    [--out-dir DIR]
-    leadcrawler emails   [--kind KIND] [--limit N] [--random N] [--out-dir DIR]
-    leadcrawler explain
-    leadcrawler stop     [--out-dir DIR]
-    leadcrawler update   [--check] [--force] [--restart] [--out-dir DIR]
-
-`crawl` forwards every flag to the engine CLI parser (see `--help` via
-`leadcrawler crawl --help` after the subcommand). `discover` and
-`registry` shell into the sibling scripts in tools/crawler/ so the
-package stays self-contained. Exit codes: 0 ok, 130 stopped-by-signal,
-2 usage/config error.
-"""
-
-import argparse
 import json
 import sqlite3
 import sys
 import time
 from pathlib import Path
 
-
-TOOLS_DIR = Path(__file__).resolve().parent  # tools/crawler/
 
 
 def _default_out_dir() -> Path:
@@ -3534,101 +3515,140 @@ def cmd_emails(args) -> int:
     return 0
 
 
-def cmd_mega(args) -> int:
-    """One orchestrated crawler: httpx lane + Camoufox lane + intel + graph."""
-    # --clone-lane / --clone-orgs are consumed here, rest passes to engine.
-    mega_args = [a for a in (args.mega_args or [])]
-    clone_orgs: list[str] = []
-    clone_lane = False
-    cleaned = []
-    i = 0
-    while i < len(mega_args):
-        a = mega_args[i]
-        if a == "--clone-lane":
-            clone_lane = True
-            i += 1
-        elif a.startswith("--clone-orgs="):
-            clone_orgs += [o.strip() for o in a.split("=", 1)[1].split(",") if o.strip()]
-            i += 1
-        elif a == "--clone-orgs" and i + 1 < len(mega_args):
-            clone_orgs += [o.strip() for o in mega_args[i + 1].split(",") if o.strip()]
-            i += 2
-        else:
-            cleaned.append(a)
-            i += 1
-    args.mega_args = cleaned
-    pass  # load_config_from_env: global
-    pass  # MegaCrawler: global
-    engine_parser = _cli_build_parser  # apply_args/collect_domains: globals
+def _tree_nodes(out_dir: Path, domain: str) -> list[dict]:
+    import urllib.parse
 
-    cfg = load_config_from_env()
-    eargs = engine_parser().parse_args(args.mega_args or [])
-    apply_args(cfg, eargs)
-    cfg.ensure_dirs()
-    import logging as _logging
-    import signal as _signal
-    import sys as _sys
-    import threading as _threading
-    import time as _time
+    reg = domain.lower().removeprefix("www.").rstrip("/")
+    if "." in reg:
+        reg = ".".join(reg.split(".")[-2:])
 
-    _logging.basicConfig(
-        level=_logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-        handlers=[_logging.StreamHandler(_sys.stderr),
-                  _logging.FileHandler(cfg.out_path(cfg.log_name), encoding="utf-8")],
-    )
-    log = _logging.getLogger("leadcrawler.mega")
-    stop_event = _threading.Event()
+    def host_of(u: str) -> str:
+        return (urllib.parse.urlparse(u).hostname or "").lower()
 
-    def _handler(signum, frame):  # noqa: ANN001 - signal signature
-        log.info("signal %s: finishing current page, then stopping", signum)
-        stop_event.set()
+    def own(rec_domain: str, url: str) -> bool:
+        if rec_domain and (rec_domain == domain or rec_domain.removeprefix("www.") == reg):
+            return True
+        h = host_of(url)
+        return h == reg or h.endswith("." + reg)
 
-    _signal.signal(_signal.SIGINT, _handler)
-    _signal.signal(_signal.SIGTERM, _handler)
-    (cfg.out_path("crawler.pid")).write_text(str(__import__("os").getpid()))
-
-    if clone_lane:
-        cfg.clone_lane = True
-    mega = MegaCrawler(cfg, stop_event=stop_event)
-    try:
-        cycle = 0
-        while not stop_event.is_set() and not cfg.out_path(cfg.stop_name).exists():
-            cycle += 1
-            log.info("=== mega cycle %d ===", cycle)
-            domains = collect_domains(eargs, cfg)
-            if not domains:
-                log.warning("collect_domains returned 0 domains (check INTERNSHIP_ROOT=%s); "
-                            "scheduler scoping disabled this cycle", PROJECT_ROOT)
-            mega.engine.seed_domains = {
-                d.lower().split(":")[0].removeprefix("www.") for d in domains}
-            pending = mega.pending_domains(domains, cap=eargs.max_domains)
-            # deep lane walks this cycle's pending domains in the browser
-            deep_domains: list[str] = list(pending) if cfg.deep_lane else []
-            if not pending and eargs.continuous:
-                log.info("no pending domains; sleeping")
+    nodes: dict[str, dict] = {}
+    results = out_dir / "results.jsonl"
+    if results.exists():
+        for line in results.read_text(errors="ignore").splitlines():
+            if not line.strip():
+                continue
             try:
-                stats = mega.run_cycle(pending, clone_orgs=clone_orgs or None,
-                                       deep_domains=deep_domains or None)
-                log.info("mega cycle %d: %s", cycle, stats)
-            except Exception:  # noqa: BLE001 - a dead cycle never kills the mega loop
-                log.exception("mega cycle %d crashed; continuing", cycle)
-            if not eargs.continuous:
-                break
-            waited = 0
-            while waited < (eargs.cycle_sleep or 180) and not stop_event.is_set():
-                if cfg.out_path(cfg.stop_name).exists():
-                    break
-                _time.sleep(min(5, (eargs.cycle_sleep or 180) - waited))
-                waited += 5
-    finally:
-        mega.close()
+                r = json.loads(line)
+            except Exception:
+                continue
+            url = r.get("final_url") or r.get("url", "")
+            if not url or not own(r.get("domain", ""), url):
+                continue
+            mails = [e.get("email", "") for e in (r.get("emails") or []) if isinstance(e, dict)]
+            nodes[url] = {"url": url, "depth": int(r.get("depth", 0) or 0), "emails": mails,
+                          "src": "http", "ts": float(r.get("ts", 0) or 0), "queued": False}
+    for fname, src in (("browser_results.jsonl", "browser"), ("deep_results.jsonl", "deep")):
+        f = out_dir / fname
+        if not f.exists():
+            continue
+        for line in f.read_text(errors="ignore").splitlines():
+            if not line.strip():
+                continue
+            try:
+                r = json.loads(line)
+            except Exception:
+                continue
+            url = r.get("url", "")
+            if not url or url in nodes or not own(r.get("domain", ""), url):
+                continue
+            depth = len([p for p in urllib.parse.urlparse(url).path.split("/") if p])
+            nodes[url] = {"url": url, "depth": depth, "emails": list(r.get("emails") or []),
+                          "src": src, "ts": float(r.get("ts", 0) or 0), "queued": False}
+    qdb = out_dir / "frontier.db"
+    if qdb.exists():
+        try:
+            c = sqlite3.connect(qdb)
+            for url, depth in c.execute(
+                    "SELECT url, depth FROM queued_urls WHERE domain=? OR domain=?", (domain, reg)):
+                if url not in nodes:
+                    nodes[url] = {"url": url, "depth": int(depth or 0), "emails": [],
+                                  "src": "queued", "ts": 0.0, "queued": True}
+                else:
+                    nodes[url]["queued"] = True
+        except Exception:
+            pass
+    return sorted(nodes.values(), key=lambda n: (n["depth"], n["ts"], n["url"]))
+
+
+def cmd_tree(args) -> int:
+    import html as html_lib
+    import urllib.parse
+
+    out_dir = Path(args.out_dir) if args.out_dir else _default_out_dir()
+    nodes = _tree_nodes(out_dir, args.domain)
+    if not nodes:
+        print(f"tree: no walk recorded for {args.domain} in {out_dir}")
+        return 0
+    max_depth = max(n["depth"] for n in nodes)
+
+    def label(n: dict) -> str:
+        p = urllib.parse.urlparse(n["url"])
+        path = p.path or "/"
+        lab = path if n["url"].count("/") > 2 else n["url"]
+        if n["emails"]:
+            lab += "  [" + ", ".join(n["emails"]) + "]"
+        if n["queued"]:
+            lab += "  (queued)"
+        return lab
+
+    if args.html:
+        parts = ["<!doctype html><meta charset=utf-8><title>Walk tree: "
+                 + html_lib.escape(args.domain) + "</title>",
+                 "<style>body{font:13px/1.5 monospace;margin:16px}li{margin:2px 0}"
+                 ".q{opacity:.55;border:1px dashed #999;padding:0 4px}"
+                 ".m{color:#06c}.p{color:#070;font-weight:bold}details{margin-left:14px}</style>",
+                 f"<h3>{html_lib.escape(args.domain)}: {len(nodes)} pages, max depth {max_depth}</h3>"]
+        open_lvl = 0
+        parts.append("<ul>")
+        for n in nodes:
+            lvl = min(n["depth"], open_lvl + 1) if open_lvl else 0
+            if lvl > open_lvl:
+                parts.append("<ul>")
+            elif lvl < open_lvl:
+                parts.append("</ul>" * (open_lvl - lvl))
+            open_lvl = lvl
+            cls = " class=q" if n["queued"] else ""
+            mail = f' <span class=m>{html_lib.escape(", ".join(n["emails"]))}</span>' if n["emails"] else ""
+            parts.append(f'<li title="{html_lib.escape(n["url"])}"{cls}>'
+                         f'{html_lib.escape(label(n).split("  [")[0])}{mail} '
+                         f'<span class=p>[{html_lib.escape(n["src"])} d{n["depth"]}]</span></li>')
+        parts.append("</ul>" * (open_lvl + 1))
+        Path(args.html).write_text("\n".join(parts), encoding="utf-8")
+        print(f"tree: wrote {args.html} ({len(nodes)} pages, max depth {max_depth})")
+        return 0
+    print(f"{args.domain}: {len(nodes)} pages, max depth {max_depth}")
+    for n in nodes:
+        src = "queued" if n["queued"] and n["src"] == "queued" else n["src"]
+        print("  " * n["depth"] + f"[{src} d{n['depth']}] {label(n)}")
     return 0
 
 
 def cmd_stats(args) -> int:
     print(json.dumps(_read_stats(Path(args.out_dir) if args.out_dir else _default_out_dir()), indent=2))
     return 0
+
+# ======================================================================
+# SECTION: cli/ops.py
+# ======================================================================
+
+"""Stop and self-update commands."""
+
+import json
+import sys
+import time
+from pathlib import Path
+
+pass  # _default_out_dir: global
 
 
 def cmd_stop(args) -> int:
@@ -3637,17 +3657,6 @@ def cmd_stop(args) -> int:
     stop = out_dir / "STOP"
     stop.touch()
     print(f"stop requested: {stop} (walker exits after current page)")
-    return 0
-
-
-def cmd_explain(args) -> int:
-    print(__doc__)
-    print("Engine detail: `leadcrawler crawl --help`. Discovery/registry detail:")
-    print("  python3 tools/crawler/discover_domains.py --help")
-    print("  python3 tools/crawler/make_registry.py")
-    print("Self-update: `leadcrawler update --check` (compare with GitHub),")
-    print("  `leadcrawler update --restart` (download, swap, restart walker).")
-    print("Full playbook: notes/how-to-update.md and notes/email-routes.md.")
     return 0
 
 
@@ -3825,6 +3834,155 @@ def cmd_update(args) -> int:
         print("restart the walker to run the new code (or rerun with --restart)")
     return 0
 
+# ======================================================================
+# SECTION: cli/run.py
+# ======================================================================
+
+"""Crawl and mega runners."""
+
+
+def cmd_mega(args) -> int:
+    """One orchestrated crawler: httpx lane + Camoufox lane + intel + graph."""
+    # --clone-lane / --clone-orgs are consumed here, rest passes to engine.
+    mega_args = [a for a in (args.mega_args or [])]
+    clone_orgs: list[str] = []
+    clone_lane = False
+    cleaned = []
+    i = 0
+    while i < len(mega_args):
+        a = mega_args[i]
+        if a == "--clone-lane":
+            clone_lane = True
+            i += 1
+        elif a.startswith("--clone-orgs="):
+            clone_orgs += [o.strip() for o in a.split("=", 1)[1].split(",") if o.strip()]
+            i += 1
+        elif a == "--clone-orgs" and i + 1 < len(mega_args):
+            clone_orgs += [o.strip() for o in mega_args[i + 1].split(",") if o.strip()]
+            i += 2
+        else:
+            cleaned.append(a)
+            i += 1
+    args.mega_args = cleaned
+    pass  # load_config_from_env: global
+    pass  # MegaCrawler: global
+    engine_parser = _cli_build_parser  # apply_args/collect_domains: globals
+
+    cfg = load_config_from_env()
+    eargs = engine_parser().parse_args(args.mega_args or [])
+    apply_args(cfg, eargs)
+    cfg.ensure_dirs()
+    import logging as _logging
+    import signal as _signal
+    import sys as _sys
+    import threading as _threading
+    import time as _time
+
+    _logging.basicConfig(
+        level=_logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        handlers=[_logging.StreamHandler(_sys.stderr),
+                  _logging.FileHandler(cfg.out_path(cfg.log_name), encoding="utf-8")],
+    )
+    log = _logging.getLogger("leadcrawler.mega")
+    stop_event = _threading.Event()
+
+    def _handler(signum, frame):  # noqa: ANN001 - signal signature
+        log.info("signal %s: finishing current page, then stopping", signum)
+        stop_event.set()
+
+    _signal.signal(_signal.SIGINT, _handler)
+    _signal.signal(_signal.SIGTERM, _handler)
+    (cfg.out_path("crawler.pid")).write_text(str(__import__("os").getpid()))
+
+    if clone_lane:
+        cfg.clone_lane = True
+    mega = MegaCrawler(cfg, stop_event=stop_event)
+    try:
+        cycle = 0
+        while not stop_event.is_set() and not cfg.out_path(cfg.stop_name).exists():
+            cycle += 1
+            log.info("=== mega cycle %d ===", cycle)
+            domains = collect_domains(eargs, cfg)
+            if not domains:
+                log.warning("collect_domains returned 0 domains (check INTERNSHIP_ROOT=%s); "
+                            "scheduler scoping disabled this cycle", PROJECT_ROOT)
+            mega.engine.seed_domains = {
+                d.lower().split(":")[0].removeprefix("www.") for d in domains}
+            pending = mega.pending_domains(domains, cap=eargs.max_domains)
+            # deep lane walks this cycle's pending domains in the browser
+            deep_domains: list[str] = list(pending) if cfg.deep_lane else []
+            if not pending and eargs.continuous:
+                log.info("no pending domains; sleeping")
+            try:
+                stats = mega.run_cycle(pending, clone_orgs=clone_orgs or None,
+                                       deep_domains=deep_domains or None)
+                log.info("mega cycle %d: %s", cycle, stats)
+            except Exception:  # noqa: BLE001 - a dead cycle never kills the mega loop
+                log.exception("mega cycle %d crashed; continuing", cycle)
+            if not eargs.continuous:
+                break
+            waited = 0
+            while waited < (eargs.cycle_sleep or 180) and not stop_event.is_set():
+                if cfg.out_path(cfg.stop_name).exists():
+                    break
+                _time.sleep(min(5, (eargs.cycle_sleep or 180) - waited))
+                waited += 5
+    finally:
+        mega.close()
+    return 0
+
+
+def cmd_crawl(args) -> int:
+    engine_main = _cli_main
+
+    # Everything after `crawl` belongs to the engine parser. REMAINDER can
+    # also capture `--` itself; drop a leading separator if present.
+    rest = list(args.crawl_args or [])
+    if rest and rest[0] == "--":
+        rest = rest[1:]
+    return int(engine_main(rest))
+
+# ======================================================================
+# SECTION: cli/tools.py
+# ======================================================================
+
+"""Operator console: subcommand CLI over the engine + discovery + registry.
+
+    leadcrawler crawl    [--from-project] [--domains-file F] [--domain D...]
+    leadcrawler discover [--sources yc,hn,hn-show,outbound,crtsh,gh-trending]
+    leadcrawler registry
+    leadcrawler stats    [--out-dir DIR]
+    leadcrawler emails   [--kind KIND] [--limit N] [--random N] [--out-dir DIR]
+    leadcrawler tree     DOMAIN [--out-dir DIR] [--html FILE]
+    leadcrawler explain
+    leadcrawler stop     [--out-dir DIR]
+    leadcrawler update   [--check] [--force] [--restart] [--out-dir DIR]
+
+`crawl` forwards every flag to the engine CLI parser (see `--help` via
+`leadcrawler crawl --help` after the subcommand). `discover` and
+`registry` shell into the sibling scripts in tools/crawler/ so the
+package stays self-contained. Exit codes: 0 ok, 130 stopped-by-signal,
+2 usage/config error.
+"""
+
+import subprocess
+import sys
+from pathlib import Path
+
+TOOLS_DIR = Path(__file__).resolve().parent
+
+
+def cmd_explain(args) -> int:
+    print(__doc__)
+    print("Engine detail: `leadcrawler crawl --help`. Discovery/registry detail:")
+    print("  python3 tools/crawler/discover_domains.py --help")
+    print("  python3 tools/crawler/make_registry.py")
+    print("Self-update: `leadcrawler update --check` (compare with GitHub),")
+    print("  `leadcrawler update --restart` (download, swap, restart walker).")
+    print("Full playbook: notes/how-to-update.md and notes/email-routes.md.")
+    return 0
+
 
 def cmd_registry(args) -> int:
     import subprocess
@@ -3839,16 +3997,212 @@ def cmd_discover(args) -> int:
         cmd += ["--yc-batches", args.yc_batches]
     return subprocess.call(cmd)
 
+# ======================================================================
+# SECTION: cli/watch.py
+# ======================================================================
 
-def cmd_crawl(args) -> int:
-    engine_main = _cli_main
+"""Live walk view: behaviour-sliced worker panes, stdlib curses only."""
 
-    # Everything after `crawl` belongs to the engine parser. REMAINDER can
-    # also capture `--` itself; drop a leading separator if present.
-    rest = list(args.crawl_args or [])
-    if rest and rest[0] == "--":
-        rest = rest[1:]
-    return int(engine_main(rest))
+import json
+import time
+from collections import deque
+from pathlib import Path
+
+BEHAVIOURS = ("http", "browser", "deep", "clone")
+
+
+class WatchState:
+    def __init__(self, out_dir: Path):
+        self.out_dir = Path(out_dir)
+        self.offsets: dict[str, int] = {}
+        self.http: dict[str, dict] = {}
+        self.browser: dict[str, dict] = {}
+        self.deep: dict[str, dict] = {}
+        self.failures: deque[dict] = deque(maxlen=30)
+        self.events: deque[str] = deque(maxlen=40)
+        self.log_tail: deque[str] = deque(maxlen=30)
+        self.started = time.time()
+
+    def _read_new(self, name: str) -> list[dict]:
+        import json as _j
+
+        p = self.out_dir / name
+        if not p.exists():
+            return []
+        off = self.offsets.get(name, 0)
+        size = p.stat().st_size
+        if size < off:
+            off = 0
+        out = []
+        with open(p, "r", errors="ignore") as fh:
+            fh.seek(off)
+            for line in fh:
+                line = line.strip()
+                if line:
+                    try:
+                        out.append(_j.loads(line))
+                    except Exception:
+                        pass
+            self.offsets[name] = fh.tell() if size >= off else size
+        return out
+
+    def poll(self) -> None:
+        now = time.time()
+        for r in self._read_new("results.jsonl"):
+            d = r.get("domain", "")
+            if d:
+                self.http[d] = {"url": r.get("final_url") or r.get("url", ""), "depth": r.get("depth", 0),
+                                "emails": len(r.get("emails") or []), "ts": float(r.get("ts", now) or now)}
+            for e in r.get("emails") or []:
+                if isinstance(e, dict):
+                    self.events.appendleft(f"http {d} +{e.get('email', '')}")
+        for r in self._read_new("browser_results.jsonl"):
+            w = str(r.get("worker") or r.get("domain") or "browser")
+            self.browser[w] = {"url": r.get("url", ""), "emails": len(r.get("emails") or []),
+                               "error": r.get("error", ""), "ts": float(r.get("ts", now) or now)}
+            for e in r.get("emails") or []:
+                self.events.appendleft(f"browser[{w}] +{e}")
+        for r in self._read_new("deep_results.jsonl"):
+            w = str(r.get("worker") or r.get("domain") or "deep")
+            self.deep[w] = {"url": r.get("url", ""), "domain": r.get("domain", ""),
+                            "emails": len(r.get("emails") or []), "error": r.get("error", ""),
+                            "ts": float(r.get("ts", now) or now)}
+            for e in r.get("emails") or []:
+                self.events.appendleft(f"deep[{w}] +{e}")
+        for r in self._read_new("failures.jsonl"):
+            self.failures.appendleft(r)
+            self.events.appendleft(f"FAIL {r.get('lane', '')} {r.get('url', '')} :: {str(r.get('error', ''))[:70]}")
+
+    def workers(self, behaviour: str) -> list[dict]:
+        now = time.time()
+        if behaviour == "http":
+            rows = [{"id": d, "label": d, "url": v["url"], "depth": v["depth"],
+                     "emails": v["emails"], "age": now - v["ts"]} for d, v in self.http.items()]
+        elif behaviour == "browser":
+            rows = [{"id": k, "label": f"browser {k}", "url": v["url"], "depth": "-",
+                     "emails": v["emails"], "age": now - v["ts"]} for k, v in self.browser.items()]
+        elif behaviour == "deep":
+            rows = [{"id": k, "label": f"deep {k}", "url": v["url"], "depth": "-",
+                     "emails": v["emails"], "age": now - v["ts"]} for k, v in self.deep.items()]
+        else:
+            rows = []
+            clones = self.out_dir / "clones"
+            if clones.exists():
+                for c in sorted(clones.iterdir()):
+                    if c.is_dir():
+                        rows.append({"id": c.name, "label": f"clone {c.name}", "url": str(c),
+                                     "depth": "-", "emails": 0, "age": 0})
+        return sorted(rows, key=lambda r: (r["age"], r["label"]))
+
+
+def render_lines(state: WatchState, behaviour: str, selected: int, width: int, height: int,
+                 header_right: str = "") -> list[str]:
+    left_w = max(24, width // 3)
+    rows: list[str] = []
+    head = f" WalkCroc watch  [{behaviour}]"
+    rows.append((head + " " * max(0, width - len(head) - len(header_right)) + header_right)[:width])
+    rows.append("─" * width)
+    sel_rows = state.workers(behaviour)
+    left_lines = [f" {b}{'*' if b == behaviour else ' '} ({len(state.workers(b))})" for b in BEHAVIOURS]
+    left_lines.append("")
+    for i, r in enumerate(sel_rows[: height - 8]):
+        mark = "▶" if i == selected else " "
+        left_lines.append(f"{mark} {r['label'][:left_w - 4]}")
+    detail = []
+    if 0 <= selected < len(sel_rows):
+        r = sel_rows[selected]
+        detail.append(f"worker   {r['label']}")
+        detail.append(f"url      {r['url']}")
+        detail.append(f"depth    {r['depth']}   emails_here {r['emails']}   last {r['age']:.0f}s ago")
+    else:
+        detail.append("no worker selected")
+    detail.append("")
+    detail.append("recent events")
+    for e in list(state.events)[:12]:
+        detail.append(" " + e)
+    if state.failures:
+        detail.insert(4, f"failures {len(state.failures)} (latest first)")
+    for i in range(max(len(left_lines), len(detail), height - 4)):
+        lft = left_lines[i] if i < len(left_lines) else ""
+        rgt = detail[i] if i < len(detail) else ""
+        rows.append((lft.ljust(left_w) + "│" + rgt)[:width])
+    rows.append("─" * width)
+    rows.append(" q quit   tab/1-4 behaviour   up/k down/j select   space pause"[:width])
+    return rows[:height]
+
+
+def run_watch(out_dir: Path) -> int:
+    import curses
+
+    state = WatchState(out_dir)
+    behaviour = "http"
+    selected = 0
+    paused = False
+
+    def main(stdscr):
+        nonlocal behaviour, selected, paused
+        try:
+            curses.curs_set(0)
+        except Exception:
+            pass
+        stdscr.timeout(700)
+        while True:
+            if not paused:
+                state.poll()
+            h, w = stdscr.getmaxyx()
+            rows_now = state.workers(behaviour)
+            selected = max(0, min(selected, max(0, len(rows_now) - 1)))
+            lines = render_lines(state, behaviour, selected, w, h)
+            stdscr.erase()
+            for y, line in enumerate(lines):
+                try:
+                    stdscr.addstr(y, 0, line[:w])
+                except curses.error:
+                    pass
+            stdscr.refresh()
+            ch = stdscr.getch()
+            if ch in (ord("q"), 27):
+                break
+            elif ch == ord("\t"):
+                behaviour = BEHAVIOURS[(BEHAVIOURS.index(behaviour) + 1) % len(BEHAVIOURS)]
+                selected = 0
+            elif ch in (ord("1"), ord("2"), ord("3"), ord("4")):
+                behaviour = BEHAVIOURS[ch - ord("1")]
+                selected = 0
+            elif ch in (curses.KEY_UP, ord("k")):
+                selected = max(0, selected - 1)
+            elif ch in (curses.KEY_DOWN, ord("j")):
+                selected += 1
+            elif ch == ord(" "):
+                paused = not paused
+        return 0
+
+    return curses.wrapper(main)
+
+
+def cmd_watch(args) -> int:
+    pass  # _default_out_dir: global
+
+    out_dir = Path(args.out_dir) if args.out_dir else _default_out_dir()
+    import sys
+
+    if not sys.stdout.isatty():
+        st = WatchState(out_dir)
+        st.poll()
+        for line in render_lines(st, "http", 0, 100, 24):
+            print(line)
+        return 0
+    return run_watch(out_dir)
+
+# ======================================================================
+# SECTION: cli/console.py
+# ======================================================================
+
+"""Operator console entry point: main() dispatch + subcommand registry."""
+
+import argparse
+import sys
+
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -3875,12 +4229,22 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("--out-dir", default=None)
     ps.set_defaults(func=cmd_stats)
 
+    pt = sub.add_parser("tree", help="show the per-domain walk tree: depth, emails found, queued branches")
+    pt.add_argument("domain")
+    pt.add_argument("--out-dir", default=None)
+    pt.add_argument("--html", default=None, help="also write a standalone HTML tree to this path")
+    pt.set_defaults(func=cmd_tree)
+
     pem = sub.add_parser("emails", help="list graph emails with kind + provenance source")
     pem.add_argument("--kind", default="all", help="personal|personal_freemail|generic|third_party|placeholder|unclassified|all")
     pem.add_argument("--limit", type=int, default=20)
     pem.add_argument("--random", type=int, default=0, help="sample N at random instead of first N")
     pem.add_argument("--out-dir", default=None)
     pem.set_defaults(func=cmd_emails)
+
+    pw = sub.add_parser("watch", help="live terminal view: workers sliced by behaviour (http/browser/deep/clone)")
+    pw.add_argument("--out-dir", default=None)
+    pw.set_defaults(func=cmd_watch)
 
     pe = sub.add_parser("explain", help="print usage docs")
     pe.set_defaults(func=cmd_explain)
