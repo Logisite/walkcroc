@@ -149,6 +149,14 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict:
     import json as _json
 
     before = graph.stats()
+    if not seed_domains:
+        # Empty seed set = env/config failure upstream (e.g. INTERNSHIP_ROOT
+        # lost on relaunch -> zero project domains). Running anyway would
+        # prune every seed-domain email as off-seed noise (observed live
+        # 2026-12-10: 459 legit maintainer emails deleted). Refuse.
+        log.warning("reorganise skipped: seed_domains is empty (graph untouched)")
+        return {"ts": time.time(), "skipped": "empty_seed_domains",
+                "before": before, "after": before, "seed_domains": 0}
     removed_emails = 0
     pruned_noise = 0
     pruned_generic = 0

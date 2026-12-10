@@ -2152,6 +2152,14 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict:
     import json as _json
 
     before = graph.stats()
+    if not seed_domains:
+        # Empty seed set = env/config failure upstream (e.g. INTERNSHIP_ROOT
+        # lost on relaunch -> zero project domains). Running anyway would
+        # prune every seed-domain email as off-seed noise (observed live
+        # 2026-12-10: 459 legit maintainer emails deleted). Refuse.
+        log.warning("reorganise skipped: seed_domains is empty (graph untouched)")
+        return {"ts": time.time(), "skipped": "empty_seed_domains",
+                "before": before, "after": before, "seed_domains": 0}
     removed_emails = 0
     pruned_noise = 0
     pruned_generic = 0
@@ -3399,6 +3407,9 @@ def cmd_mega(args) -> int:
             cycle += 1
             log.info("=== mega cycle %d ===", cycle)
             domains = collect_domains(eargs, cfg)
+            if not domains:
+                log.warning("collect_domains returned 0 domains (check INTERNSHIP_ROOT=%s); "
+                            "scheduler scoping disabled this cycle", PROJECT_ROOT)
             # scheduler seed scope = the FULL seed list (not this cycle's
             # capped batch), so on-target intel for any seed company is
             # kept and only true off-seed expansion noise is pruned.
@@ -3505,6 +3516,17 @@ def _walker_restart(out_dir: Path) -> bool:
         cmdline = [p.decode() for p in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0") if p]
     except Exception:
         cmdline = []
+    # Inherit the WALKER's environment, not the update shell's: the original
+    # launch ran with INTERNSHIP_ROOT/PYTHONPATH set; losing them relaunches
+    # a walker that finds zero project seeds (observed live 2026-12-10).
+    orig_env = dict(os.environ)
+    try:
+        for kv in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):
+            if b"=" in kv:
+                k, _, v = kv.partition(b"=")
+                orig_env[k.decode()] = v.decode()
+    except Exception:
+        pass
     print(f"restarting walker pid={pid}: {' '.join(cmdline)[:160]}")
     os.kill(pid, 15)
     # Graceful handlers finish the current page/lane step; a clone-lane
@@ -3527,7 +3549,7 @@ def _walker_restart(out_dir: Path) -> bool:
     try:
         log_fh = open(log_path, "ab")  # noqa: SIM115 - intentionally leaked to the child
         subprocess.Popen(cmdline, stdout=log_fh, stderr=subprocess.STDOUT,
-                         start_new_session=True, env=dict(os.environ))
+                         start_new_session=True, env=orig_env)
     except Exception as e:  # noqa: BLE001 - update already installed; relaunch failure must not crash the cmd
         print(f"relaunch failed ({type(e).__name__}: {e}); start the walker manually: {' '.join(cmdline)[:160]}")
         return False
