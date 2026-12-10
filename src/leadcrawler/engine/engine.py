@@ -42,7 +42,7 @@ from ..intel import hn as hn_intel
 from ..intel import registries as registry_intel
 from ..intel import graphwalk
 from ..intel import seeds as seedlib
-from .scheduler import is_junk_email, prioritise, reorganise
+from .scheduler import is_asset_url, is_junk_email, prioritise, reorganise
 
 log = logging.getLogger(__name__)
 
@@ -367,6 +367,8 @@ class Crawler:
                 guarded("graphwalk", _expand)
 
     def _queue_browser(self, domain: str, url: str, reason: str) -> None:
+        if is_asset_url(url):
+            return
         with self._write_lock:
             with open(self._browser_path, "a", encoding="utf-8") as fh:
                 fh.write(json.dumps({"domain": domain, "url": url, "reason": reason, "ts": time.time()}) + "\n")

@@ -2130,6 +2130,20 @@ def is_junk_email(email: str) -> bool:
     return False
 
 
+ASSET_EXTS = frozenset({
+    "svg", "png", "jpg", "jpeg", "gif", "webp", "ico", "bmp", "css", "js", "mjs",
+    "woff", "woff2", "ttf", "otf", "eot", "pdf", "zip", "gz", "tar", "7z",
+    "mp4", "mov", "webm", "mp3", "wav", "ogg", "exe", "dmg", "pkg", "deb", "rpm",
+})
+
+
+def is_asset_url(url: str) -> bool:
+    from urllib.parse import urlparse
+
+    tail = urlparse(url).path.rsplit("/", 1)[-1].lower()
+    return "." in tail and tail.rsplit(".", 1)[-1] in ASSET_EXTS
+
+
 def on_target(email: str, seed_domains: set[str]) -> bool:
     """True if the email's domain is (a subdomain of) a seed domain."""
     dom = email.partition("@")[2].lower()
@@ -2649,6 +2663,8 @@ class Crawler:
                 guarded("graphwalk", _expand)
 
     def _queue_browser(self, domain: str, url: str, reason: str) -> None:
+        if is_asset_url(url):
+            return
         with self._write_lock:
             with open(self._browser_path, "a", encoding="utf-8") as fh:
                 fh.write(json.dumps({"domain": domain, "url": url, "reason": reason, "ts": time.time()}) + "\n")
@@ -2846,7 +2862,8 @@ def _deep_walk(browser, domain: str, max_pages: int, budget_seconds: int, stop_f
                         hh = (urlparse(href).hostname or "").lower()
                         pp = urlparse(href).path or "/"
                         if (hh == domain or hh.endswith("." + domain)) and href not in seen:
-                            cands.append((0 if _START_RE.search(pp) else 1, href))
+                            if not is_asset_url(href):
+                                cands.append((0 if _START_RE.search(pp) else 1, href))
                     cands.sort(key=lambda x: x[0])
                     for _, href in cands[:20]:
                         if href not in queue:
@@ -2979,12 +2996,22 @@ class MegaCrawler:
             return stats
 
         targets = []
-        for line in lines[:max_pages]:
+        remaining = []
+        skipped_assets = 0
+        for line in lines:
             try:
-                targets.append(json.loads(line))
+                t = json.loads(line)
             except Exception:
+                remaining.append(line)
                 continue
-        remaining = lines[max_pages:]
+            if is_asset_url(t.get("url", "")):
+                skipped_assets += 1
+                continue
+            if len(targets) < max_pages:
+                targets.append(t)
+            else:
+                remaining.append(line)
+        stats["skipped_assets"] = skipped_assets
         workers = max(1, int(getattr(self.cfg, "browser_workers", 1) or 1))
         recs = None
         if workers > 1 and len(targets) > 3 and not self.stop_event.is_set():
@@ -3025,8 +3052,8 @@ class MegaCrawler:
                         fh.write(json.dumps(rec) + "\n")
                         fh.flush()
         queue_path.write_text("\n".join(remaining) + ("\n" if remaining else ""), encoding="utf-8")
-        log.info("browser lane: rendered=%d emails=%d errors=%d remaining=%d",
-                 stats["rendered"], stats["emails"], stats["errors"], len(remaining))
+        log.info("browser lane: rendered=%d emails=%d errors=%d skipped_assets=%d remaining=%d",
+                 stats["rendered"], stats["emails"], stats["errors"], skipped_assets, len(remaining))
         return stats
 
     # -- clone lane (full clones, mined locally, same graph) --------------

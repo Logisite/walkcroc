@@ -47,6 +47,20 @@ def is_junk_email(email: str) -> bool:
     return False
 
 
+ASSET_EXTS = frozenset({
+    "svg", "png", "jpg", "jpeg", "gif", "webp", "ico", "bmp", "css", "js", "mjs",
+    "woff", "woff2", "ttf", "otf", "eot", "pdf", "zip", "gz", "tar", "7z",
+    "mp4", "mov", "webm", "mp3", "wav", "ogg", "exe", "dmg", "pkg", "deb", "rpm",
+})
+
+
+def is_asset_url(url: str) -> bool:
+    from urllib.parse import urlparse
+
+    tail = urlparse(url).path.rsplit("/", 1)[-1].lower()
+    return "." in tail and tail.rsplit(".", 1)[-1] in ASSET_EXTS
+
+
 def on_target(email: str, seed_domains: set[str]) -> bool:
     """True if the email's domain is (a subdomain of) a seed domain."""
     dom = email.partition("@")[2].lower()
