@@ -1,0 +1,303 @@
+# Proposal: vertical-slice rewrite of WalkCroc
+
+Status: proposal, not yet scheduled.
+Scope: restructure `src/leadcrawler` from horizontal layers to
+self-contained vertical slices over a small shared kernel, so new
+scrape behaviours (for example a Google Maps path) can be added as
+one new slice without touching the engine, the orchestrator, or the
+CLI beyond one registry line and one config flag.
+
+This mirrors the architecture discipline already used in Downcroc
+(`contributing/ai-agents.md`): vertical slices, shared primitives in
+their layer, composition root wiring, files under 400 lines, few
+comments, no em-dashes, structured failure logging.
+
+## 1. Why rewrite
+
+The current layout is horizontal: `fetch/`, `parse/`, `intel/`,
+`engine/`, `store/`, `cli/`. Knowledge of every scrape lane lives in
+the orchestrator:
+
+- `engine/engine.py` (`Crawler.crawl_domain`, `_run_intel`) knows
+  about sitemaps, robots, the priority heap, browser queueing, and
+  five intel collectors.
+- `engine/mega.py` (`MegaCrawler.run_cycle`) knows about HTTP pass 1,
+  deepen pass, browser drain, clone lane, and deep lane, in that
+  order, with the ordering itself carrying business rules.
+- `intel/github.py`, `intel/registries.py`, `intel/dns.py`,
+  `intel/hn.py`, `intel/graphwalk.py` are already slice-shaped
+  collectors, but the engine imports and wires them by name in two
+  places, and deposit scoping is implemented per collector instead
+  of once at the port.
+
+Symptoms this produces, all observed in production use:
+
+- Adding a scrape source means editing engine, mega, CLI flags, and
+  config in agreement. Forgetting one site fails silently.
+- Lane ordering bugs (browser drain starved behind deepen) are
+  invisible in the code structure; the fix was reordering blocks in
+  `run_cycle`.
+- `cli/console.py` grew to 662 lines holding ten unrelated commands
+  before being split. The same god-module pressure applies to
+  `engine.py` (about 430 lines) and `mega.py` (about 480 lines).
+- A slice like Google Maps has nowhere to live. It would be smeared
+  across intel (discovery), engine (scheduling), and mega (lane
+  ordering) from day one.
+
+## 2. Goals and non-goals
+
+Goals:
+
+1. One wiring table (`slices/registry.py`) lists every way WalkCroc
+   can scrape. Reading one file answers "what can it scrape today?"
+2. Adding a scrape behaviour is: new `slices/<name>/` package, one
+   registry line, one config flag, tests. No edits to kernel,
+   orchestrator, or CLI.
+3. Removing a scrape behaviour is deleting its package and its
+   registry line.
+4. Kernel stays small and shared: frontier (branches, visited),
+   graph store, extraction and classification, scheduler (scoping,
+   prioritisation, reorganisation), fetcher, robots, generic
+   localpart data.
+5. CLI standardisation falls out of the registry: `stats`, `emails`,
+   `tree`, and `watch` read kernel and slice state through the same
+   ports slices write. No per-lane special casing in the entry point.
+6. Behaviour is pinned before the move by a black-box acceptance
+   harness, so each migration step is provably equivalent.
+
+Non-goals:
+
+- No change to crawl behaviour, output formats, graph schema, or
+  frontier semantics during the move. Refactor first, features after.
+- No new dependencies. Stdlib plus the current set only.
+- No rename of the deployed package or the CLI verbs users already
+  script against (`mega`, `stats`, `emails`, `tree`, `watch`,
+  `stop`, `update`).
+- The single-file build remains a generated artifact, regenerated
+  last from the new tree.
+
+## 3. Target layout
+
+```text
+src/leadcrawler/
+  kernel/
+    frontier.py       branch queue, visited, domain status (done/partial/failed)
+    graphdb.py        nodes and edges with provenance
+    extract.py        page extraction and email classification
+    fetcher.py        httpx fetch with retries and robot handling
+    robots.py         robots.txt cache and crawl-delay
+    scheduler.py      seed scoping, domain prioritisation, reorganisation,
+                      junk and asset filters
+    generic_localparts.txt
+  slices/
+    registry.py       name -> entry point, enabled by config
+    http_walk/
+      __init__.py     collect(ctx) entry point only
+      seeds.py        homepage, sitemap cap, Common Crawl fallback
+      walk.py         priority heap loop over the branch queue
+      deepen.py       reopen yielding domains, deeper rewalk
+    browser_walk/
+      __init__.py     collect(ctx) entry point only
+      pool.py         fork worker pool, one Camoufox device per process
+      render.py       page render and email extraction
+      deep.py         whole-site browser BFS and drain mini-walks
+      queue.py        backlog selection, asset and dead-entry filtering
+    clone_mine/
+      __init__.py     collect(ctx) entry point only
+      clone.py        full clone, unshallow, cleanup under out-dir
+      commits.py      git log author mining, seed-scoped
+      headers.py      file header and comment sweep, placeholder-filtered
+    dns_intel/
+      __init__.py     collect(ctx) entry point only
+      dmarc.py        DMARC report addresses and mail hosts from DNS
+    registries/
+      __init__.py     collect(ctx) entry point only
+      npm.py          npm maintainer deposits, seed-scoped
+      pypi.py         PyPI project deposits, seed-scoped
+    hn_intel/
+      __init__.py     collect(ctx) entry point only
+      search.py       HN comments by domain, deposits with author accounts
+    graphwalk/
+      __init__.py     collect(ctx) entry point only
+      expand.py       relationship hints: orgs, people, domains
+    gmaps/            future slice, same contract, zero kernel edits
+      __init__.py     collect(ctx) entry point only
+      discover.py     places queries, candidate domains
+      extract.py      names, websites, phones from results
+      deposit.py      graph edges with provenance
+  cli/
+    console.py        thin entry point: dispatch and subcommand registry
+    stats.py          stats, emails, tree (assessment without raw SQL)
+    ops.py            stop (TERM then SIGKILL escalation), update
+    run.py            crawl and mega runners
+    tools.py          registry, discover, explain
+    watch.py          live curses view, sliced by behaviour
+  bootstrap.py        composition root: config -> enabled slices -> ctx
+  engine.py           thin orchestrator: registry loop + checkpoint
+```
+
+Notes on the shape:
+
+- `cli/` keeps the split already landed (stats, ops, run, tools,
+  watch). The rewrite does not touch it except imports.
+- `engine.py` at package root replaces `engine/engine.py` plus
+  `engine/mega.py`. Target size: about 100 lines. It builds the
+  context, iterates enabled slices in registry order, checkpoints.
+- `kernel/` names the current `store/`, `parse/`, `fetch/`, and the
+  scheduler half of `engine/`. No behaviour changes during the move;
+  files keep their contents, only their imports move.
+
+## 4. The slice contract
+
+Every slice exposes one entry point:
+
+```python
+def collect(ctx) -> SliceResult:
+    """Run this slice for one cycle/domain scope. Never raises."""
+```
+
+`ctx` is built once per cycle by `bootstrap.py`:
+
+| Field | Source | Purpose |
+|---|---|---|
+| `graph` | kernel graphdb | deposits with provenance |
+| `frontier` | kernel frontier | branch queue, visited, domain status |
+| `seeds` | full seed set for this cycle | scheduler scoping input |
+| `config` | crawl config | caps, flags, delays |
+| `out_dir` | crawl output dir | results files, failures.jsonl, clones |
+| `stop` | threading.Event plus STOP file check | cooperative stop |
+| `log_failure(lane, rec)` | kernel helper | structured failure record |
+
+`SliceResult` carries counts only (`pages`, `emails`, `errors`,
+`skipped`). The orchestrator sums them into cycle stats. Slices
+return data; only the orchestrator writes cycle summaries.
+
+Rules:
+
+1. A slice never imports another slice. Cross-slice needs go through
+   kernel data: http_walk writes queued URLs to the frontier,
+   browser_walk drains them. graphwalk reads graph edges and writes
+   hints as new seeds. The queue and the graph are the conversation.
+2. A slice never raises out of `collect`. Failures are recorded per
+   attempt in `failures.jsonl` (lane, domain, url, attempt, error)
+   and counted in the result.
+3. Deposit scoping happens once, at the port: the context exposes a
+   `deposit_email(...)` helper that applies junk, generic, and
+   seed-scope rules from the kernel scheduler. Collectors stop
+   reimplementing `_on_seed` checks.
+4. Every file stays under 400 lines. A slice that grows past one
+   responsibility splits by sub-behaviour inside its own package.
+
+## 5. How a new slice lands (worked example: gmaps)
+
+1. Create `slices/gmaps/` with `discover.py`, `extract.py`,
+   `deposit.py`, and `collect` in `__init__.py`.
+2. Register it: one line in `slices/registry.py`
+   (`"gmaps": gmaps.collect` plus its enable flag name).
+3. Add the flag to config (`gmaps_enabled: bool = False`) and one CLI
+   flag (`--with-gmaps`) that sets it. The existing `apply_args`
+   pattern covers this.
+4. Tests: fake the external places source only. Drive `collect`
+   against a temp graph and frontier, assert deposits and failures.
+5. Done. `stats`, `emails`, `tree`, and `watch` pick up gmaps
+   deposits for free because they read the shared graph and frontier.
+
+Effort estimate for a slice of gmaps size: one focused change, no
+regression surface outside its own package.
+
+## 6. Migration order (incremental, each step shippable)
+
+Each step ends with: tests pass, single-file regenerated, pushed,
+VM deployed via `update --restart`, stats compared before/after.
+The walker is deployable at every step; there is no big-bang window.
+
+1. **Acceptance harness first.** One fixture site served on
+   loopback, driven through the real mega cycle: pass 1 finds a
+   surface email, budget cut leaves a partial domain with queued
+   branches, deepen finds the depth-3 email, browser drain
+   mini-walks a JS page, clone mine finds a header email, one
+   forced failure lands in `failures.jsonl` with both attempts.
+   This pins current behaviour before anything moves.
+2. **Kernel extraction.** Move frontier, graphdb, extract, fetcher,
+   robots, scheduler into `kernel/` with contents unchanged. Old
+   import paths keep working via thin re-export shims during the
+   steps that follow.
+3. **Skeleton.** Add `slices/registry.py`, `bootstrap.py`, the slice
+   contract (`ctx`, `SliceResult`, deposit helper), and a no-op
+   smoke slice. Orchestrator still calls the old engine path.
+4. **Pilot: dns_intel.** Move the DNS collector behind the contract.
+   Prove scoping, deposits, and failure recording through the port.
+5. **registries, then hn_intel.** Same move, collectors keep their
+   internal logic verbatim.
+6. **graphwalk.** Its hints become a frontier write (new seeds)
+   instead of a direct collect call from the engine.
+7. **clone_mine.** Clone lane becomes a slice; the per-process memo
+   and org list move into its config section.
+8. **browser_walk.** Pool, render, deep, and queue selection move
+   together. The parallel-browser machinery is already shaped as
+   worker functions plus a parent deposit loop; it lands almost
+   intact.
+9. **http_walk last.** Seeds, walk loop, deepen move. The engine
+   then collapses to the thin orchestrator over the registry.
+10. **Delete the old layers.** Remove `engine/` and `intel/` and the
+    re-export shims. Regenerate the single-file build from the new
+    tree and smoke-test it (mega cycle, clone lane flags, stats,
+    tree, watch snapshot).
+
+Rollback at any step is `git revert` of that step plus
+`update --restart`. The frontier and graph schemas do not change in
+this rewrite, so rollback never touches data.
+
+## 7. Testing strategy
+
+- The acceptance harness from step 1 is the gate for every following
+  step: same fixture, same expected emails, branches, and failures.
+- Black-box where it matters: the harness drives the real cycle over
+  loopback HTTP and a real temporary frontier/graph in a temp out
+  dir. It does not mock kernel internals.
+- Per-slice tests fake only external services (places API, DNS,
+  registries HTTP, GitHub). Graph and frontier stay real.
+- Existing suites keep running throughout: generic-reject list test,
+  scheduler scoping test, extraction tests.
+- Manual verification per deploy: `stats` before/after (frontier
+  counts, email kinds), one `tree` render, one `watch` snapshot,
+  `failures.jsonl` growth explained by the cycle log.
+
+## 8. Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| Behaviour drift during moves | Acceptance harness pins outputs before step 2; each step compares stats |
+| Import cycles during transition | Re-export shims point old paths at kernel; slices import kernel only |
+| Single-file build breaks on new layout | Generator updated in step 10 only; smoke-tested before push |
+| VM deploy strat source of truth split | Repo tree and VM package both regenerate from `src/`; update path unchanged |
+| Scope creep into features | Non-goals are explicit; gmaps/ is a worked example, not step 11 |
+
+## 9. Success criteria
+
+- `slices/registry.py` is the only place listing scrape behaviours.
+- Adding a fake slice in a test requires no engine, CLI, or config
+  edits beyond registry and flag.
+- No file over 400 lines; no module imports another slice.
+- Acceptance harness passes on the new tree with identical expected
+  deposits, branches, and failures.
+- VM walker runs the new layout with stats continuous across the
+  cutover (same frontier and graph, no data migration).
+- `update --check` on the VM reports the new HEAD; `watch` slices
+  by behaviour unchanged.
+
+## 10. Effort sketch
+
+| Step | Size |
+|---|---|
+| 1 acceptance harness | half day |
+| 2 kernel extraction | half day, mostly imports |
+| 3 skeleton + contract | half day |
+| 4-6 pilot slices (dns, registries, hn, graphwalk) | one day total |
+| 7 clone_mine | half day |
+| 8 browser_walk | one day (pool behaviour is delicate) |
+| 9 http_walk + orchestrator collapse | one day |
+| 10 cleanup + single-file regeneration | half day |
+
+About five focused days, each independently shippable and
+revertible.
