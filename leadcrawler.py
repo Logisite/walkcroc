@@ -3153,16 +3153,17 @@ class MegaCrawler:
     # -- one orchestration cycle -------------------------------------------
     def run_cycle(self, domains: list[str], clone_orgs: list[str] | None = None,
                   deep_domains: list[str] | None = None) -> dict:
-        summaries = self.engine.crawl_domains(domains)
-        stats = {"domains": len(summaries),
-                 "pages": sum(s.pages for s in summaries),
-                 "emails": sum(len(s.emails) for s in summaries)}
+        stats: dict = {"emails": 0}
         if self._browser_lane_available():
             bstats = self.drain_browser_lane(max_pages=150)
             stats["browser"] = bstats
             stats["emails"] += bstats.get("emails", 0)
         else:
             stats["browser"] = {"queued_only": True}
+        summaries = self.engine.crawl_domains(domains)
+        stats["domains"] = len(summaries)
+        stats["pages"] = sum(s.pages for s in summaries)
+        stats["emails"] += sum(len(s.emails) for s in summaries)
         if self.cfg.clone_lane and clone_orgs:
             try:
                 cstats = self._clone_lane(clone_orgs)
