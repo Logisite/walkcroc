@@ -2791,45 +2791,15 @@ def _page_emails(page) -> set[str]:
     return emails
 
 
-def _render_task(browser, t: dict) -> dict:
-    url = t.get("url", "")
-    rec = {"domain": t.get("domain", ""), "url": url, "reason": t.get("reason", ""), "attempts": 0, "errors": []}
-    for attempt in (1, 2):
-        rec["attempts"] = attempt
-        ctx = browser.new_context()
-        page = None
-        try:
-            page = ctx.new_page()
-            page.set_default_timeout(20_000)
-            resp = page.goto(url, wait_until="domcontentloaded", timeout=45_000)
-            page.wait_for_timeout(1800)
-            rec.update({"status": resp.status if resp else None, "title": page.title(),
-                        "emails": sorted(_page_emails(page)), "final_url": page.url, "ts": time.time()})
-            return rec
-        except Exception as e:
-            rec["errors"].append(str(e)[:240])
-        finally:
-            if page is not None:
-                try:
-                    page.close()
-                except Exception:
-                    pass
-            try:
-                ctx.close()
-            except Exception:
-                pass
-    rec["error"] = rec["errors"][-1] if rec["errors"] else "unknown"
-    return rec
-
-
-def _deep_walk(browser, domain: str, max_pages: int, budget_seconds: int, stop_fn=None) -> list[dict]:
+def _deep_walk(browser, domain: str, max_pages: int, budget_seconds: int, stop_fn=None,
+               start_url: str | None = None) -> list[dict]:
     from urllib.parse import urlparse
 
     recs: list[dict] = []
     dstart = time.time()
     ctx = browser.new_context()
     seen: set[str] = set()
-    queue = [f"https://{domain}/"]
+    queue = [start_url or f"https://{domain}/"]
     pages = 0
     try:
         while queue and pages < max_pages and (time.time() - dstart) < budget_seconds:
@@ -2892,20 +2862,13 @@ def _init_browser_worker() -> None:
     _BROWSER = Camoufox(headless=True, humanize=True, os="linux", locale="en-US").__enter__()
 
 
-def _pool_render(t: dict) -> dict:
-    import os
-
-    rec = _render_task(_BROWSER, t)
-    rec["worker"] = os.getpid()
-    return rec
-
-
 def _pool_deep(task) -> list[dict]:
     import os
 
-    domain, max_pages, budget = task
+    domain, max_pages, budget = task[:3]
+    start_url = task[3] if len(task) > 3 else None
     try:
-        recs = _deep_walk(_BROWSER, domain, max_pages, budget, None)
+        recs = _deep_walk(_BROWSER, domain, max_pages, budget, None, start_url)
     except Exception as e:
         recs = [{"domain": domain, "url": f"https://{domain}/", "attempts": 2,
                  "errors": [str(e)[:200]], "error": str(e)[:200], "emails": []}]
@@ -2998,31 +2961,57 @@ class MegaCrawler:
         targets = []
         remaining = []
         skipped_assets = 0
+        skipped_dead = 0
+        seen_urls: set[str] = set()
         for line in lines:
             try:
                 t = json.loads(line)
             except Exception:
                 remaining.append(line)
                 continue
-            if is_asset_url(t.get("url", "")):
+            url = t.get("url", "")
+            if is_asset_url(url):
                 skipped_assets += 1
                 continue
+            if (t.get("reason", "").startswith("fetch_failed:404")
+                    or t.get("reason", "").startswith("fetch_failed:401")
+                    or t.get("reason", "").startswith("fetch_failed:406")):
+                skipped_dead += 1
+                continue
+            if url in seen_urls:
+                continue
+            seen_urls.add(url)
             if len(targets) < max_pages:
                 targets.append(t)
             else:
                 remaining.append(line)
         stats["skipped_assets"] = skipped_assets
+        stats["skipped_dead"] = skipped_dead
         workers = max(1, int(getattr(self.cfg, "browser_workers", 1) or 1))
-        recs = None
+        per_target: list[list[dict]] = []
         if workers > 1 and len(targets) > 3 and not self.stop_event.is_set():
             try:
+                tasks = [(t.get("domain", ""), 6, 90, t.get("url", "")) for t in targets]
                 with self._browser_pool(min(workers, len(targets))) as pool:
-                    recs = pool.map(_pool_render, targets)
+                    per_target = pool.map(_pool_deep, tasks)
             except Exception as e:
                 log.warning("browser lane pool failed (%s); falling back to sequential", e)
-                recs = None
+                per_target = []
+        if not per_target:
+            with Camoufox(headless=True, humanize=True, os="linux", locale="en-US") as browser:
+                for t in targets:
+                    if self.stop_event.is_set():
+                        remaining.insert(0, json.dumps(t))
+                        continue
+                    try:
+                        recs = _deep_walk(browser, t.get("domain", ""), 6, 90,
+                                          self.stop_event.is_set, t.get("url", "") or None)
+                    except Exception as e:
+                        recs = [{"domain": t.get("domain", ""), "url": t.get("url", ""), "attempts": 2,
+                                 "errors": [str(e)[:200]], "error": str(e)[:200], "emails": []}]
+                    per_target.append(recs)
         with open(self._browser_results, "a", encoding="utf-8") as fh:
-            if recs is not None:
+            for recs in per_target:
                 for rec in recs:
                     if rec.get("error"):
                         stats["errors"] += 1
@@ -3034,26 +3023,9 @@ class MegaCrawler:
                     rec.pop("final_url", None)
                     fh.write(json.dumps(rec) + "\n")
                     fh.flush()
-            else:
-                with Camoufox(headless=True, humanize=True, os="linux", locale="en-US") as browser:
-                    for t in targets:
-                        if self.stop_event.is_set():
-                            remaining.insert(0, json.dumps(t))
-                            continue
-                        rec = _render_task(browser, t)
-                        if rec.get("error"):
-                            stats["errors"] += 1
-                            self._record_failures("browser", rec)
-                        else:
-                            stats["rendered"] += 1
-                            stats["emails"] += len(rec.get("emails", []) or [])
-                            self._deposit_rec(rec)
-                        rec.pop("final_url", None)
-                        fh.write(json.dumps(rec) + "\n")
-                        fh.flush()
         queue_path.write_text("\n".join(remaining) + ("\n" if remaining else ""), encoding="utf-8")
-        log.info("browser lane: rendered=%d emails=%d errors=%d skipped_assets=%d remaining=%d",
-                 stats["rendered"], stats["emails"], stats["errors"], skipped_assets, len(remaining))
+        log.info("browser lane: rendered=%d emails=%d errors=%d skipped_assets=%d skipped_dead=%d remaining=%d",
+                 stats["rendered"], stats["emails"], stats["errors"], skipped_assets, skipped_dead, len(remaining))
         return stats
 
     # -- clone lane (full clones, mined locally, same graph) --------------
