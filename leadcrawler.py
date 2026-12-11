@@ -2997,12 +2997,13 @@ class MegaCrawler:
             except Exception as e:
                 log.warning("browser lane pool failed (%s); falling back to sequential", e)
                 per_target = []
+        processed_urls: set[str] = set()
         if not per_target:
             with Camoufox(headless=True, humanize=True, os="linux", locale="en-US") as browser:
                 for t in targets:
                     if self.stop_event.is_set():
-                        remaining.insert(0, json.dumps(t))
-                        continue
+                        break
+                    processed_urls.add(t.get("url", ""))
                     try:
                         recs = _deep_walk(browser, t.get("domain", ""), 6, 90,
                                           self.stop_event.is_set, t.get("url", "") or None)
@@ -3023,7 +3024,23 @@ class MegaCrawler:
                     rec.pop("final_url", None)
                     fh.write(json.dumps(rec) + "\n")
                     fh.flush()
-        queue_path.write_text("\n".join(remaining) + ("\n" if remaining else ""), encoding="utf-8")
+        if per_target:
+            processed_urls = {t.get("url", "") for t in targets}
+        with self.engine._write_lock:
+            current_lines = queue_path.read_text(errors="ignore").splitlines() if queue_path.exists() else remaining
+            final_lines = []
+            for line in current_lines:
+                if not line.strip():
+                    continue
+                try:
+                    u = json.loads(line).get("url", "")
+                except Exception:
+                    final_lines.append(line)
+                    continue
+                if u not in processed_urls:
+                    final_lines.append(line)
+            remaining = final_lines
+            queue_path.write_text("\n".join(remaining) + ("\n" if remaining else ""), encoding="utf-8")
         log.info("browser lane: rendered=%d emails=%d errors=%d skipped_assets=%d skipped_dead=%d remaining=%d",
                  stats["rendered"], stats["emails"], stats["errors"], skipped_assets, skipped_dead, len(remaining))
         return stats
@@ -3126,13 +3143,28 @@ class MegaCrawler:
     def run_cycle(self, domains: list[str], clone_orgs: list[str] | None = None,
                   deep_domains: list[str] | None = None) -> dict:
         stats: dict = {"emails": 0}
+        drain_box: dict = {}
+
+        def _drain_bg() -> None:
+            try:
+                drain_box["stats"] = self.drain_browser_lane(max_pages=150)
+            except Exception as e:  # noqa: BLE001
+                drain_box["error"] = str(e)[:200]
+
+        drain_thread = None
         if self._browser_lane_available():
-            bstats = self.drain_browser_lane(max_pages=150)
-            stats["browser"] = bstats
-            stats["emails"] += bstats.get("emails", 0)
+            drain_thread = threading.Thread(target=_drain_bg, daemon=True)
+            drain_thread.start()
         else:
             stats["browser"] = {"queued_only": True}
         summaries = self.engine.crawl_domains(domains)
+        if drain_thread is not None:
+            drain_thread.join()
+            if "stats" in drain_box:
+                stats["browser"] = drain_box["stats"]
+                stats["emails"] += drain_box["stats"].get("emails", 0)
+            else:
+                stats["browser"] = {"error": drain_box.get("error", "unknown")}
         stats["domains"] = len(summaries)
         stats["pages"] = sum(s.pages for s in summaries)
         stats["emails"] += sum(len(s.emails) for s in summaries)
