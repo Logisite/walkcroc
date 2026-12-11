@@ -286,6 +286,50 @@ this rewrite, so rollback never touches data.
 - `update --check` on the VM reports the new HEAD; `watch` slices
   by behaviour unchanged.
 
+## Daemon target state
+
+End state, following the Downcroc shape: WalkCroc becomes an
+always-on local daemon that owns all crawl state, with the CLI,
+watch view, and tree viewer as loopback HTTP clients.
+
+- `walkcroc serve` runs the mega loop in-process: bootstrap builds
+  kernel handles (frontier, graph) and the enabled slice list once,
+  cycles run back to back with checkpointing between lanes.
+- Lifecycle lives in one module: single-instance lock file,
+  `service.json` (pid, port, token path, started_at), start, stop,
+  signal handling. SIGTERM drains the current page and lane step,
+  checkpoints, and exits. The existing `stop` CLI escalation
+  (TERM, grace, SIGKILL process group) remains the outer fallback.
+- Loopback API on `127.0.0.1` only, per-run bearer token in
+  `daemon.token` (0600) under the data dir. Only `/api/health` is
+  public. Endpoints: stats, email kinds and sampled emails, walk
+  tree for a domain, watch state snapshot (worker groups by
+  behaviour, recent events, failures), and a stop control endpoint
+  that triggers the same graceful drain. FastAPI plus uvicorn are
+  the added dependencies, matching the Downcroc stack.
+- CLI becomes a client: `stats`, `emails`, `tree`, `watch`, and
+  `stop` call the API when the daemon is reachable and fall back
+  to direct out-dir reads when it is not, so offline inspection of
+  a crawl directory keeps working exactly as today.
+- Diagnostics unify on structured events: one JSONL event log per
+  data dir (`event.name` plus fields: ids, counts, error class,
+  detail, traceback on unexpected failures). `failures.jsonl`
+  becomes a filtered view of the same stream rather than a second
+  format.
+- Deployment on the VM stays `setsid` for now, with the cron
+  keepalive pinging `/api/health` and relaunching via the service
+  lifecycle when the daemon is down.
+
+Migration to the daemon is itself incremental:
+
+1. `serve` wraps the current mega loop unchanged; API is read-only
+   (health, stats, emails, tree, watch state).
+2. CLI switches its read commands to HTTP when reachable.
+3. Stop moves behind the API; CLI `stop` becomes a client call
+   plus the existing signal escalation as fallback.
+4. The cron ping switches from process checks to the health
+   endpoint and service relaunch.
+
 ## 10. Effort sketch
 
 | Step | Size |
