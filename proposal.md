@@ -1,6 +1,10 @@
 # Proposal: vertical-slice rewrite of WalkCroc
 
-Status: proposal, not yet scheduled.
+Status: proposal, not yet scheduled. This document is intentionally
+not exhaustive: it fixes direction and contracts, not every module
+boundary. Endpoint shapes, config key names, and per-slice splits
+get decided per ticket during the migration, and this file updates
+when they do.
 Scope: restructure `src/leadcrawler` from horizontal layers to
 self-contained vertical slices over a small shared kernel, so new
 scrape behaviours (for example a Google Maps path) can be added as
@@ -319,6 +323,29 @@ watch view, and tree viewer as loopback HTTP clients.
 - Deployment on the VM stays `setsid` for now, with the cron
   keepalive pinging `/api/health` and relaunching via the service
   lifecycle when the daemon is down.
+
+Interactive CLI reuse from Downcroc:
+
+- The design system comes over wholesale in spirit: custom Rich
+  widgets from `cli/design/` (cards, keybars, heroes, code panels,
+  callouts) instead of stock terminal chrome. WalkCroc screens
+  (watch, tree, stats) are built from those primitives, so the
+  look is the Downcroc look and the engine underneath stays
+  swappable.
+- `cli/client.py` pattern: one loopback HTTP client that attaches
+  the per-run bearer token, shared by every command.
+- `cli/updater/` pattern: check, download, verify, swap, restart,
+  reusing the lifecycle shapes (lock, service.json) rather than the
+  current bespoke update command internals.
+- Parser structure: one module per command under `cli/commands/`,
+  with snapshot tests for screens (pytest-textual-snapshot is
+  already in the Downcroc dev stack).
+- Config style follows Downcroc config sections: one TOML section
+  per slice in the user config dir (XDG), code defaults in kernel
+  config, user overrides win with no code change. Slice
+  declarations (limits, patterns, endpoints) can live in TOML the
+  way Downcroc provider declarations do, instead of hardcoded
+  tables in code.
 
 Migration to the daemon is itself incremental:
 
