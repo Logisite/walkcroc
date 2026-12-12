@@ -823,6 +823,57 @@ Migration to the daemon is itself incremental:
 4. The cron ping switches from process checks to the health
    endpoint and service relaunch.
 
+## Information sourcing optimisation
+
+Intel collection is the slowest part of the current crawl per
+domain and the easiest to speed up structurally. Current costs,
+measured in production:
+
+- Collectors run sequentially inside each domain's HTTP walk, so
+  a domain's intel phase (DNS, registries, HN, GitHub, graphwalk)
+  adds tens of seconds after its pages, multiplied across worker
+  threads competing for the same APIs
+- GitHub intel in clone mode clones full repositories during the
+  HTTP walk, and the clone lane then clones the same orgs again:
+  the same expensive work, paid twice
+- Nothing is cached across cycles: registry searches, HN queries,
+  and DNS lookups repeat verbatim for partial and retried domains
+- Unauthenticated API budgets (GitHub search especially) fail
+  slowly through sleeps and retries instead of being budgeted
+
+Target design, inside the slice model:
+
+- **Intel is a durable work queue, not a phase.** HTTP and browser
+  slices enqueue intel tasks (domain, kind) into a frontier
+  `intel_queue` table as they discover domains and orgs. Intel
+  slices drain that queue with their own worker pools, sized from
+  the RAM and core budget in config. HTTP progress never waits on
+  intel again.
+- **One owner per external system.** clone_mine owns all git
+  cloning. Intel slices use metadata APIs only (the GitHub intel
+  path stops cloning; the duplicate clone cost disappears).
+  DNS, registry, and HN clients live inside their owning slice
+  behind the fetch port, rate-budgeted per source in config
+  (requests per hour per source, token-bucket enforced by the
+  supervisor port, shared across workers).
+- **Kernel intel cache.** A frontier table keyed by
+  (source, query) with payload and fetched-at timestamp, shared
+  by slices, with per-source TTLs in config. Repeat cycles and
+  sibling domains hit cache instead of the network. Cache hits
+  are recorded as events so yield accounting stays honest.
+- **Per-domain completion flags.** The frontier tracks which
+  intel kinds are done per domain, so resumed partial domains and
+  deepen passes run only missing collectors, never finished ones.
+- **Batching where APIs allow.** DNS lookups run through one
+  concurrent resolver with a capped pool; registry maintainer
+  lookups are keyed by package name in cache, so ten domains
+  sharing a package pay once.
+- **Backpressure by budget.** Each source has a configured
+  request budget; when exhausted, tasks stay queued (durable)
+  instead of failing, and slices degrade to cache-only mode.
+  Stats surfaces per-source budget use in watch and stats, so a
+  starved source is visible instead of mysterious.
+
 ## 10. Effort sketch
 
 | Step | Size |
