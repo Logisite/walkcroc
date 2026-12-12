@@ -393,6 +393,185 @@ this rewrite, so rollback never touches data.
 - `update --check` on the VM reports the new HEAD; `watch` slices
   by behaviour unchanged.
 
+## Full map from Downcroc
+
+Surveyed from the Downcroc tree (config nested under
+`runtime/config`, lifecycle under `runtime/service`, composition in
+`core/bootstrap`, app assembly in `api`). Each row is the pattern
+and its WalkCroc counterpart.
+
+### Configuration model
+
+Downcroc: one TOML config file (`config.toml` in the XDG config
+dir), loaded by `runtime/config/loader` into a Pydantic `Settings`
+root composed of section packages (`sections/mail`, `sections/send`,
+`sections/runtime`, plus connectivity and extension settings).
+Rules worth copying:
+
+- `extra="forbid"` on every section model: unknown keys are errors
+  with the dotted field path in the message (`ConfigError(field=...)`)
+- Atomic writes: temp file, fsync, `0o600` restrict, `os.replace`;
+  `load_or_create` writes defaults on first run
+- Restart-required fields are marked in the schema itself
+  (`json_schema_extra=RESTART`), and a `spec` module derives ranges
+  and types from the schema for docs and the config API, so docs
+  cannot drift from validation
+
+WalkCroc counterpart: `runtime/config` in the walkcroc project with
+sections `daemon`, `crawl` (http pass caps), `browser` (workers,
+drains), `clone`, `intel` toggles, `retention`, and one section per
+slice. Same loader semantics: TOML in the XDG config dir, atomic
+0600 writes, forbid unknown keys, restart-required marks on fields
+like daemon host/port and slice enablement. The current flat
+`CrawlConfig` dataclass and env overrides retire into this schema.
+
+### Paths and state layout
+
+Downcroc: a `Paths` dataclass over XDG config/data/state dirs;
+`config.toml`, `templates/` under config; `logs/downcroc.jsonl`,
+databases, and the content store under data; token, lock, and
+service registry under state.
+
+WalkCroc counterpart: `~/.config/walkcroc/config.toml`,
+`~/.local/share/walkcroc/` holding the frontier and graph
+databases, `logs/walkcroc.jsonl`, clones workdir, and results
+stores; state dir holding the instance lock, `service.json`
+registry, and `daemon.token`. This replaces the current single
+out-dir-everything convention only at the daemon milestone;
+direct-mode runs keep working against an out-dir.
+
+### Daemon lifecycle
+
+Downcroc: `runtime/service/lifecycle` runs uvicorn under a
+`DaemonServer` subclass that captures SIGINT/SIGTERM into a list
+instead of dying mid-request, checks the port is free, holds an
+flock-based `InstanceLock` (pid written into the lock file),
+publishes a `ServiceInfo` registry entry, and issues the bearer
+token (`secrets.token_urlsafe(32)`, atomic write, owner-only).
+`units` builds install plans (`Step`/`Plan` dataclasses) for
+systemd, launchd, and Windows scheduled tasks, with the launcher
+command and environment derived from XDG paths. Detached start
+uses platform kwargs; stop is a client call against the API plus
+process termination helpers in `runtime/service/process`.
+
+WalkCroc counterpart, same shapes:
+
+- `daemon/lifecycle` module: instance lock (flock plus pid),
+  service registry file, token issue/read/clear, port check,
+  signal capture into the stop event the slices already honour
+- `daemon/units`: systemd user unit for Linux installs; on
+  Cloud Shell (no systemd) the documented fallback stays the
+  current `setsid` launch, and the cron keepalive health-checks
+  `/api/health` instead of grepping process lists
+- `serve` foreground today; `service start|stop|status` once the
+  API exists. Stop semantics gain the daemon order below and keep
+  the CLI SIGKILL escalation as outer fallback
+
+### App assembly and lifespan order
+
+Downcroc: `api/app.create_app(settings, paths, log, token)` builds
+the FastAPI app; its lifespan calls `core/bootstrap.build`, which
+assembles a `Services` dataclass through sub-builders
+(foundation, inbound, transports, accounts, outbound, scheduling,
+operations, support, failures), starts the event bus, the
+extensions host pump, dispatcher, retention, config watcher,
+backfill, and uploads, then logs `daemon.ready` with boot time.
+Startup failures (migration or bootstrap) become one structured
+`daemon.start_failed` event with reason, detail, and traceback
+tail, never a raw traceback. Shutdown runs the exact reverse:
+cancel pumps, stop services, close outbound sessions, stop
+inbound workers, lock the vault, close the bus, close services.
+
+WalkCroc counterpart: `daemon/app` lifespan builds kernel handles
+(open frontier/graph, init schemas), builds the slice list from
+config sections, starts the cycle scheduler loop, then yields.
+Shutdown: stop accepting new cycles, signal slices, join drain
+and deep workers, checkpoint frontier and graph, release lock,
+clear token. Bootstrap failures follow the same structured-event
+rule. A `Services`-style dataclass holds kernel handles plus
+per-slice service objects built by sub-builders in the bootstrap
+module, one per slice family.
+
+### Auth and client shape
+
+Downcroc: `api/auth` middleware checks the bearer token with
+constant-time token reading from the token file, validates Host
+against loopback aliases derived from `daemon.host:port`, and
+validates Origin for browser calls. Only `/api/health`, the OAuth
+callback, and static web routes are public. The web UI gets a
+session only through a handoff endpoint that itself requires the
+bearer token, and sessions carry their own CSRF header.
+`cli/client` is a thin httpx wrapper: token read from the state
+dir, per-call timeout budgets, `get/post/patch/delete` helpers,
+and a `running()` check on the service registry before calling.
+
+WalkCroc counterpart: same middleware shape (bearer plus
+Host/Origin allowlist, loopback bind only, health public), same
+client module shape for CLI commands. `watch` polls a state
+snapshot endpoint (worker groups, recent events, failures) at
+1s intervals. Direct-read fallback stays for offline out-dirs.
+
+### Declarations instead of code tables
+
+Downcroc: mail providers are TOML declarations under
+`providers/declarations` (gmail, microsoft, generic, app-password
+variants), loaded at runtime with user overrides from the config
+dir, so a new provider is a data file, not a code change.
+
+WalkCroc counterpart: slice declarations as TOML under
+`slices/declarations` (name, enable flag, default caps, priority
+patterns, endpoint templates). The registry loads declarations
+and binds them to slice entry points; user config can disable or
+retune a slice by editing its declaration override. This is also
+where the generic localpart list moves long-term: a data file
+already, now versioned with the slice that consumes it.
+
+### Extensions and capabilities
+
+Downcroc: an extensions host (`extensions/build`, broker plus pump
+task) exposes capability modules (accounts, batch, mail, network,
+state, system, transport, inspection) to plugins through an API
+router, started and stopped with the daemon lifespan.
+
+WalkCroc counterpart: slices are the plugins. Their capabilities
+(read graph, enqueue frontier URLs, deposit emails, log failures)
+are the driven ports from the hexagonal section. The daemon
+target can later expose the same capability inspection endpoints
+so a new slice can be developed against the API contract alone.
+
+### Logging and retention services
+
+Downcroc: `EventLogger` structured events to one JSONL file
+(`log.info("event.name", field=value)`), request-log middleware on
+the API, and long-running services for retention (body/metadata
+pruning with archive-first semantics), backfill, uploads, and a
+config watcher that hot-reloads non-restart fields.
+
+WalkCroc counterpart: one JSONL event log under the data dir
+(cycle start/finish, slice results, deposit counts, structured
+failures with lane, ids, attempt, error class, detail, traceback),
+retention service for clones (already deleted post-mine),
+results rotation, and abandoned partial-branch expiry, config
+watcher for non-restart fields (caps, toggles). `failures.jsonl`
+merges into the event stream as filtered views, keeping the
+per-attempt records already proven in production.
+
+### Bootstrap and testing discipline
+
+Downcroc: `core/bootstrap/build` opens the foundation (policy,
+presence, DB sessions, repos) then builds inbound, transports,
+accounts, outbound, and scheduling in dependency order.
+Acceptance tests are black-box over real HTTP, storage, and logs;
+only external SMTP/IMAP/OAuth are faked. Tests isolate HOME and
+XDG dirs so they never touch real config, database, vault, or
+logs.
+
+WalkCroc counterpart: bootstrap sub-builders per slice family
+(foundation, http, browser, clone, intel, scheduling), the
+acceptance harness from the migration plan driving the real
+daemon HTTP surface once it exists, fake only external web, DNS,
+GitHub, and places services, isolated XDG homes in tests.
+
 ## Daemon target state
 
 End state, following the Downcroc shape: WalkCroc becomes an
