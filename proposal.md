@@ -400,6 +400,27 @@ Surveyed from the Downcroc tree (config nested under
 `core/bootstrap`, app assembly in `api`). Each row is the pattern
 and its WalkCroc counterpart.
 
+Downcroc is the mechanisms source, not the layout template.
+WalkCroc keeps its own slice-first structure (kernel, slices, cli,
+daemon, bootstrap) and Downcroc modules map onto it by
+responsibility:
+
+| Downcroc | WalkCroc |
+|---|---|
+| `runtime/config` (loader, schema, sections) | `kernel/config` |
+| `runtime/paths` | `kernel/paths` |
+| `runtime/logging` | `kernel/logging` (event log) |
+| `runtime/service` lifecycle, lock, token, units, registry | `daemon/lifecycle`, `daemon/units`, `daemon/token`, `daemon/lock`, `daemon/registry` inside the daemon module |
+| `api` app, auth, routes | `daemon/api` inside the daemon module |
+| `cli` commands, client, design, docs, updater | `cli` (own commands, Downcroc design system adapted) |
+| `core/bootstrap` sub-builders | `bootstrap` module sub-builders per slice family |
+| `core` feature services | `slices/*` packages |
+| `store` db, repositories, content | `kernel/store` |
+| `mail` transports | driven adapters inside `slices/http_walk` and `slices/browser_walk` |
+| `providers/declarations` | `slices/declarations` |
+| `extensions` capabilities host | kernel ports (the capability surface slices consume) |
+| `web` hosting and sessions | `daemon/web` later; curses watch fills the role until then |
+
 ### Configuration model
 
 Downcroc: one TOML config file (`config.toml` in the XDG config
