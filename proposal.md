@@ -635,6 +635,52 @@ watch view, and tree viewer as loopback HTTP clients.
   - Accounting is visible: per-role process counts and RSS feed
     watch and stats, and worker caps derive from the configured
     RAM budget and core count instead of fixed guesses.
+- Placement rule: the kernel stays a sibling of the daemon
+  module, not nested under it. The daemon is the host (lifecycle,
+  API, supervision); the kernel is the host-free domain core.
+  Nesting kernel under daemon would couple every consumer
+  (direct-mode CLI offline reads, slice tests, the acceptance
+  harness) to host lifecycle concepts for no benefit, and it
+  would invert the hexagonal dependency direction. The daemon
+  module carries its own small pure core instead:
+  `daemon/policy` holds the supervision, shutdown-ordering, and
+  config-reload rules as pure functions, while
+  `daemon/lifecycle`, `daemon/processes`, and `daemon/api` are
+  the mechanics adapters around them. This mirrors Downcroc,
+  where `core` sits beside `runtime/service`, never inside it.
+- Crash resistance is a contract, not a hope. Resume state is
+  written at deposit granularity today (branch queue per enqueue,
+  visited per page, graph per edge, drain and deep records per
+  page with fsync, checkpoint after every lane) and the rewrite
+  completes it per slice: the deep slice writes visited rows as
+  it walks so a resumed walk skips fetched URLs, and the clone
+  slice keeps a mined-repos ledger in the frontier so a restart
+  never re-mines finished repos. Wake-up protocol: acquire the
+  instance lock with stale-pid detection, load and validate
+  config, open databases, then recover by requeueing partial
+  domains first (their recorded branches are the head of the
+  queue). Exactly-where-it-stopped means frontier state at the
+  last commit plus at most one repeated in-flight page, whose
+  deposits are idempotent by node identity.
+- Failure handling is a taxonomy, applied uniformly by the
+  supervisor and slice entry points: transient fetch failures
+  retry with backoff; dead browser processes respawn once per
+  walk then degrade the slice; dead targets (unknown host, bad
+  certificates, persistent 4xx) are recorded and skipped until
+  a later cycle; invalid config reloads are rejected wholesale
+  keeping the last-good config; disk-full stops slices,
+  checkpoints, and exits with a structured event. Every failure
+  lands in the event log with lane, ids, attempt, error class,
+  and detail, which is also what stats and watch render, so no
+  assessment ever needs raw SQL.
+- Configuration gives the user full power, with auto-reload:
+  TOML sections per slice (see the Downcroc map), validated on
+  load with unknown keys rejected. A config watcher service
+  hot-reloads non-restart fields live (caps, delays, toggles,
+  worker counts); fields marked restart-required in the schema
+  (daemon host and port, slice enablement) apply on next service
+  restart and say so. A reload that fails validation keeps the
+  last-good config running and logs the structured error.
 - Loopback API on `127.0.0.1` only, per-run bearer token in
   `daemon.token` (0600) under the data dir. Only `/api/health` is
   public. Endpoints: stats, email kinds and sampled emails, walk
