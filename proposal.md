@@ -757,10 +757,17 @@ watch view, and tree viewer as loopback HTTP clients.
   behaviour, recent events, failures), and a stop control endpoint
   that triggers the same graceful drain. FastAPI plus uvicorn are
   the added dependencies, matching the Downcroc stack.
-- CLI becomes a client: `stats`, `emails`, `tree`, `watch`, and
-  `stop` call the API when the daemon is reachable and fall back
-  to direct out-dir reads when it is not, so offline inspection of
-  a crawl directory keeps working exactly as today.
+- The CLI is a thin client around the API, full stop. The daemon
+  is the thing with everything: kernel handles, slice execution,
+  frontier and graph state, the works. Everyone else talks to it
+  through the API: the CLI (`stats`, `emails`, `tree`, `stop`,
+  `update`), the watch TUI (polling the state snapshot endpoint,
+  later an event stream), the web client (static bundle served by
+  the daemon, session minted through the bearer-gated handoff),
+  and the cron keepalive (health endpoint). No client opens the
+  databases in daemon mode. Direct out-dir reads survive only as
+  an explicit offline diagnostic for inspecting a crawl directory
+  while the daemon is down, never as a silent fallback.
 - Diagnostics unify on structured events: one JSONL event log per
   data dir (`event.name` plus fields: ids, counts, error class,
   detail, traceback on unexpected failures). `failures.jsonl`
