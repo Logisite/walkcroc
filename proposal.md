@@ -25,14 +25,14 @@ The current layout is horizontal: `fetch/`, `parse/`, `intel/`,
 `engine/`, `store/`, `cli/`. Knowledge of every scrape lane lives in
 the orchestrator:
 
-- `engine/engine.py` (`Crawler.crawl_domain`, `_run_intel`) knows
+- `engine/engine` (`Crawler.crawl_domain`, `_run_intel`) knows
   about sitemaps, robots, the priority heap, browser queueing, and
   five intel collectors.
-- `engine/mega.py` (`MegaCrawler.run_cycle`) knows about HTTP pass 1,
+- `engine/mega` (`MegaCrawler.run_cycle`) knows about HTTP pass 1,
   deepen pass, browser drain, clone lane, and deep lane, in that
   order, with the ordering itself carrying business rules.
-- `intel/github.py`, `intel/registries.py`, `intel/dns.py`,
-  `intel/hn.py`, `intel/graphwalk.py` are already slice-shaped
+- `intel/github`, `intel/registries`, `intel/dns`,
+  `intel/hn`, `intel/graphwalk` are already slice-shaped
   collectors, but the engine imports and wires them by name in two
   places, and deposit scoping is implemented per collector instead
   of once at the port.
@@ -44,9 +44,9 @@ Symptoms this produces, all observed in production use:
 - Lane ordering bugs (browser drain starved behind deepen) are
   invisible in the code structure; the fix was reordering blocks in
   `run_cycle`.
-- `cli/console.py` grew to 662 lines holding ten unrelated commands
+- `cli/console` grew to 662 lines holding ten unrelated commands
   before being split. The same god-module pressure applies to
-  `engine.py` (about 430 lines) and `mega.py` (about 480 lines).
+  `engine` (about 430 lines) and `mega` (about 480 lines).
 - A slice like Google Maps has nowhere to live. It would be smeared
   across intel (discovery), engine (scheduling), and mega (lane
   ordering) from day one.
@@ -55,7 +55,7 @@ Symptoms this produces, all observed in production use:
 
 Goals:
 
-1. One wiring table (`slices/registry.py`) lists every way WalkCroc
+1. One wiring table (`slices/registry`) lists every way WalkCroc
    can scrape. Reading one file answers "what can it scrape today?"
 2. Adding a scrape behaviour is: new `slices/<name>/` package, one
    registry line, one config flag, tests. No edits to kernel,
@@ -88,67 +88,67 @@ Non-goals:
 ```text
 src/leadcrawler/
   kernel/
-    frontier.py       branch queue, visited, domain status (done/partial/failed)
-    graphdb.py        nodes and edges with provenance
-    extract.py        page extraction and email classification
-    fetcher.py        httpx fetch with retries and robot handling
-    robots.py         robots.txt cache and crawl-delay
-    scheduler.py      seed scoping, domain prioritisation, reorganisation,
+    frontier       branch queue, visited, domain status (done/partial/failed)
+    graphdb        nodes and edges with provenance
+    extract        page extraction and email classification
+    fetcher        httpx fetch with retries and robot handling
+    robots         robots.txt cache and crawl-delay
+    scheduler      seed scoping, domain prioritisation, reorganisation,
                       junk and asset filters
     generic_localparts.txt
   slices/
-    registry.py       name -> entry point, enabled by config
+    registry       name -> entry point, enabled by config
     http_walk/
-      __init__.py     collect(ctx) entry point only
-      seeds.py        homepage, sitemap cap, Common Crawl fallback
-      walk.py         priority heap loop over the branch queue
-      deepen.py       reopen yielding domains, deeper rewalk
+      __init__     collect(ctx) entry point only
+      seeds        homepage, sitemap cap, Common Crawl fallback
+      walk         priority heap loop over the branch queue
+      deepen       reopen yielding domains, deeper rewalk
     browser_walk/
-      __init__.py     collect(ctx) entry point only
-      pool.py         fork worker pool, one Camoufox device per process
-      render.py       page render and email extraction
-      deep.py         whole-site browser BFS and drain mini-walks
-      queue.py        backlog selection, asset and dead-entry filtering
+      __init__     collect(ctx) entry point only
+      pool         fork worker pool, one Camoufox device per process
+      render       page render and email extraction
+      deep         whole-site browser BFS and drain mini-walks
+      queue        backlog selection, asset and dead-entry filtering
     clone_mine/
-      __init__.py     collect(ctx) entry point only
-      clone.py        full clone, unshallow, cleanup under out-dir
-      commits.py      git log author mining, seed-scoped
-      headers.py      file header and comment sweep, placeholder-filtered
+      __init__     collect(ctx) entry point only
+      clone        full clone, unshallow, cleanup under out-dir
+      commits      git log author mining, seed-scoped
+      headers      file header and comment sweep, placeholder-filtered
     dns_intel/
-      __init__.py     collect(ctx) entry point only
-      dmarc.py        DMARC report addresses and mail hosts from DNS
+      __init__     collect(ctx) entry point only
+      dmarc        DMARC report addresses and mail hosts from DNS
     registries/
-      __init__.py     collect(ctx) entry point only
-      npm.py          npm maintainer deposits, seed-scoped
-      pypi.py         PyPI project deposits, seed-scoped
+      __init__     collect(ctx) entry point only
+      npm          npm maintainer deposits, seed-scoped
+      pypi         PyPI project deposits, seed-scoped
     hn_intel/
-      __init__.py     collect(ctx) entry point only
-      search.py       HN comments by domain, deposits with author accounts
+      __init__     collect(ctx) entry point only
+      search       HN comments by domain, deposits with author accounts
     graphwalk/
-      __init__.py     collect(ctx) entry point only
-      expand.py       relationship hints: orgs, people, domains
+      __init__     collect(ctx) entry point only
+      expand       relationship hints: orgs, people, domains
     gmaps/            future slice, same contract, zero kernel edits
-      __init__.py     collect(ctx) entry point only
-      discover.py     places queries, candidate domains
-      extract.py      names, websites, phones from results
-      deposit.py      graph edges with provenance
+      __init__     collect(ctx) entry point only
+      discover     places queries, candidate domains
+      extract      names, websites, phones from results
+      deposit      graph edges with provenance
   cli/
-    console.py        thin entry point: dispatch and subcommand registry
-    stats.py          stats, emails, tree (assessment without raw SQL)
-    ops.py            stop (TERM then SIGKILL escalation), update
-    run.py            crawl and mega runners
-    tools.py          registry, discover, explain
-    watch.py          live curses view, sliced by behaviour
-  bootstrap.py        composition root: config -> enabled slices -> ctx
-  engine.py           thin orchestrator: registry loop + checkpoint
+    console        thin entry point: dispatch and subcommand registry
+    stats          stats, emails, tree (assessment without raw SQL)
+    ops            stop (TERM then SIGKILL escalation), update
+    run            crawl and mega runners
+    tools          registry, discover, explain
+    watch          live curses view, sliced by behaviour
+  bootstrap        composition root: config -> enabled slices -> ctx
+  engine           thin orchestrator: registry loop + checkpoint
 ```
 
 Notes on the shape:
 
 - `cli/` keeps the split already landed (stats, ops, run, tools,
   watch). The rewrite does not touch it except imports.
-- `engine.py` at package root replaces `engine/engine.py` plus
-  `engine/mega.py`. Target size: about 100 lines. It builds the
+- `engine` at package root replaces `engine/engine` plus
+  `engine/mega`. Target size: about 100 lines. It builds the
   context, iterates enabled slices in registry order, checkpoints.
 - `kernel/` names the current `store/`, `parse/`, `fetch/`, and the
   scheduler half of `engine/`. No behaviour changes during the move;
@@ -167,10 +167,10 @@ projects/eff/
     src/walkcroc/
       kernel/          frontier, graphdb, extract, fetcher, robots,
                        scheduler, generic_localparts.txt
-      slices/          registry.py plus one package per behaviour
+      slices/          registry plus one package per behaviour
       cli/             thin entry point and command modules
       daemon/          service lifecycle and loopback API (target state)
-      bootstrap.py     composition root
+      bootstrap     composition root
     tests/             acceptance harness and slice tests
     proposal.md        this document
 ```
@@ -180,8 +180,8 @@ in-place restructure of the deployed package. The current repo
 (`internship/tools/crawler`, published as Logisite/walkcroc) keeps
 running `leadcrawler` on the VM untouched until cutover. At
 cutover, the contents of `projects/eff/walkcroc` become the repo
-source of truth and the legacy single-file `leadcrawler.py` is
-retired in favour of a generated `walkcroc.py`.
+source of truth and the legacy single-file `leadcrawler` is
+retired in favour of a generated `walkcroc`.
 
 Coexistence rules:
 
@@ -215,6 +215,45 @@ Cutover criteria, all must hold:
   same deploy that cuts over, with the old line kept in a comment
   for one rollback step.
 
+## Hexagonal boundaries
+
+Vertical slices cut the features. Hexagonal ports cut the
+dependencies. The two compose: slices are vertical, ports are the
+horizontal seams they all share, and everything depends inward.
+
+```text
+driving adapters (inbound)          driven ports (outbound)
+  CLI commands                        DepositPort   graph edges
+  daemon API                          FrontierPort  branch queue, visited
+  cron keepalive health check         FetchPort     http fetch, robots
+        |                             FailurePort   failures.jsonl / events
+        v                                   ^
+  slices (one collect port each)            |
+        |___________________________________|
+              kernel domain core
+        scheduler rules, classification, generic data,
+        frontier and graph semantics (pure, no I/O)
+```
+
+- **Kernel core** holds the domain rules with no I/O: seed scoping,
+  prioritisation, reorganisation, junk/generic/asset filtering,
+  classification, branch queue semantics. Pure and testable without
+  a database, a browser, or a network.
+- **Driven ports** are the outbound interfaces the core and slices
+  depend on: graph deposit, frontier storage, fetcher, failure log.
+  Adapters implement them against SQLite, httpx, or files. Tests
+  substitute fakes at the ports, mirroring the Downcroc rule of
+  faking only external systems.
+- **Driving adapters** call inward: CLI commands, the daemon API,
+  the keepalive health check, and each slice's `collect` entry
+  point. A slice is a driving adapter for its behaviour and a
+  client of the driven ports. It constructs nothing itself.
+- **Composition root** is a module, not a script: it reads config
+  sections, builds kernel adapters, wires enabled slices to the
+  ports, and hands the assembled context to the orchestrator.
+  Swapping an adapter (in-memory graph for tests, Camoufox pool
+  for browser) is a wiring change in one module.
+
 ## 4. The slice contract
 
 Every slice exposes one entry point:
@@ -224,7 +263,7 @@ def collect(ctx) -> SliceResult:
     """Run this slice for one cycle/domain scope. Never raises."""
 ```
 
-`ctx` is built once per cycle by `bootstrap.py`:
+`ctx` is built once per cycle by `bootstrap`:
 
 | Field | Source | Purpose |
 |---|---|---|
@@ -258,9 +297,9 @@ Rules:
 
 ## 5. How a new slice lands (worked example: gmaps)
 
-1. Create `slices/gmaps/` with `discover.py`, `extract.py`,
-   `deposit.py`, and `collect` in `__init__.py`.
-2. Register it: one line in `slices/registry.py`
+1. Create `slices/gmaps/` with `discover`, `extract`,
+   `deposit`, and `collect` in `__init__`.
+2. Register it: one line in `slices/registry`
    (`"gmaps": gmaps.collect` plus its enable flag name).
 3. Add the flag to config (`gmaps_enabled: bool = False`) and one CLI
    flag (`--with-gmaps`) that sets it. The existing `apply_args`
@@ -290,7 +329,7 @@ The walker is deployable at every step; there is no big-bang window.
    robots, scheduler into `kernel/` with contents unchanged. Old
    import paths keep working via thin re-export shims during the
    steps that follow.
-3. **Skeleton.** Add `slices/registry.py`, `bootstrap.py`, the slice
+3. **Skeleton.** Add `slices/registry`, `bootstrap`, the slice
    contract (`ctx`, `SliceResult`, deposit helper), and a no-op
    smoke slice. Orchestrator still calls the old engine path.
 4. **Pilot: dns_intel.** Move the DNS collector behind the contract.
@@ -343,7 +382,7 @@ this rewrite, so rollback never touches data.
 
 ## 9. Success criteria
 
-- `slices/registry.py` is the only place listing scrape behaviours.
+- `slices/registry` is the only place listing scrape behaviours.
 - Adding a fake slice in a test requires no engine, CLI, or config
   edits beyond registry and flag.
 - No file over 400 lines; no module imports another slice.
@@ -396,7 +435,7 @@ Interactive CLI reuse from Downcroc:
   (watch, tree, stats) are built from those primitives, so the
   look is the Downcroc look and the engine underneath stays
   swappable.
-- `cli/client.py` pattern: one loopback HTTP client that attaches
+- `cli/client` pattern: one loopback HTTP client that attaches
   the per-run bearer token, shared by every command.
 - `cli/updater/` pattern: check, download, verify, swap, restart,
   reusing the lifecycle shapes (lock, service.json) rather than the
