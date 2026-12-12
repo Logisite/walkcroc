@@ -429,12 +429,15 @@ not suppressed, optimally filtered by company attributes when
 enrichment exists. This is the list an operator works down at
 a fixed daily send rate; the CLI renders it directly.
 
-Parked for v2.1, named now so v2 leaves room: temporal
-validity windows on works-at and email edges (superseded, never
+Also part of v2 (nothing is written yet, so version labels are
+about the design, not shipped increments): temporal validity
+windows on works-at and email edges (superseded, never
 deleted), and company enrichment (size band, location, founded
 year, role signals with provenance) feeding scheduler
 prioritisation so small western startups outrank large
-high-degree companies.
+high-degree companies. Sequencing inside the migration may
+land these after the core entities, but they are v2 design,
+not a later version.
 
 ### Migration
 
