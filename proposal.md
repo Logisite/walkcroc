@@ -607,6 +607,34 @@ watch view, and tree viewer as loopback HTTP clients.
   signal handling. SIGTERM drains the current page and lane step,
   checkpoints, and exits. The existing `stop` CLI escalation
   (TERM, grace, SIGKILL process group) remains the outer fallback.
+- Process orchestration is a first-class daemon submodule
+  (`daemon/processes`), because WalkCroc is a multi-process
+  orchestrator, not a single-loop daemon: browser pool workers
+  with their Camoufox grandchildren, git clone subprocesses, and
+  future per-slice worker processes all live under it. Rules:
+  - Slices never spawn raw subprocesses. All spawning goes
+    through the supervisor port on ctx, so every child is
+    registered with role (browser-worker, git-clone, slice-worker),
+    owning slice, pid, process group, and start time. Each child
+    gets its own process group, so killing its group takes its
+    whole tree (Camoufox content processes included) without
+    touching the daemon group.
+  - The supervisor health-checks registered children. A crashed
+    browser worker is respawned and its walk retried once (the
+    behaviour already proven in production); repeated crashes
+    mark the slice degraded in stats and events while other
+    slices keep running.
+  - Shutdown drains in order: stop accepting new cycles, signal
+    slices to finish the current page, supervisor stop-all
+    (TERM each process group, grace wait, KILL survivors, verify
+    every registered pid dead and reaped, scan for orphan
+    grandchildren), and only then checkpoint databases, release
+    the lock, clear the token, and exit. The daemon never exits
+    leaving browsers or git children behind, which is the failure
+    the current CLI SIGKILL escalation exists to cover.
+  - Accounting is visible: per-role process counts and RSS feed
+    watch and stats, and worker caps derive from the configured
+    RAM budget and core count instead of fixed guesses.
 - Loopback API on `127.0.0.1` only, per-run bearer token in
   `daemon.token` (0600) under the data dir. Only `/api/health` is
   public. Endpoints: stats, email kinds and sampled emails, walk
