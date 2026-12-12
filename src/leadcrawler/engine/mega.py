@@ -130,11 +130,30 @@ def _deep_walk(browser, domain: str, max_pages: int, budget_seconds: int, stop_f
     return recs
 
 
+_BROWSER_CM = None
+
+
 def _init_browser_worker() -> None:
-    global _BROWSER
+    global _BROWSER, _BROWSER_CM
     from camoufox.sync_api import Camoufox
 
-    _BROWSER = Camoufox(headless=True, humanize=True, os="linux", locale="en-US").__enter__()
+    _BROWSER_CM = Camoufox(headless=True, humanize=True, os="linux", locale="en-US")
+    _BROWSER = _BROWSER_CM.__enter__()
+
+
+def _reset_browser() -> None:
+    global _BROWSER, _BROWSER_CM
+    try:
+        if _BROWSER_CM is not None:
+            _BROWSER_CM.__exit__(None, None, None)
+    except Exception:
+        pass
+    _BROWSER_CM = None
+    _init_browser_worker()
+
+
+def _closed(recs: list[dict]) -> bool:
+    return any("has been closed" in (r.get("error") or "") for r in recs)
 
 
 def _pool_deep(task) -> list[dict]:
@@ -147,6 +166,12 @@ def _pool_deep(task) -> list[dict]:
     except Exception as e:
         recs = [{"domain": domain, "url": f"https://{domain}/", "attempts": 2,
                  "errors": [str(e)[:200]], "error": str(e)[:200], "emails": []}]
+    if _closed(recs):
+        _reset_browser()
+        try:
+            recs = _deep_walk(_BROWSER, domain, max_pages, budget, None, start_url)
+        except Exception:
+            pass
     for rec in recs:
         rec["worker"] = os.getpid()
     return recs
