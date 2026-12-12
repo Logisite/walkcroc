@@ -44,7 +44,8 @@ _BROWSER = None
 
 def _cf_decode(hexstr):
     try:
-        return "".join(chr(x ^ int(hexstr[i:i + 2], 16)) for i in range(0, len(hexstr), 2))
+        key = int(hexstr[:2], 16)
+        return "".join(chr(key ^ int(hexstr[i:i + 2], 16)) for i in range(2, len(hexstr), 2))
     except Exception:
         return ""
 
