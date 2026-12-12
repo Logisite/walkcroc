@@ -408,6 +408,34 @@ Rendered by `stats` and `watch`, never by querying raw tables:
 - Per-company person rollups from a materialised view rebuilt
   during reorg
 
+### Provenance, suppression, and the send-ready view
+
+Multi-provenance: edge uniqueness today keeps only the first
+source per pair, silently discarding later sightings. V2 keeps
+an append-only provenance table (edge, source URL, seen at,
+slice) beside the summarised edge, so confidence tiers rest on
+the full evidence list and seen counts stay honest.
+
+Suppression registry: one kernel table for addresses and
+domains that must never be mailed, fed by downstream bounce
+signals, published no-contact signals, and operator entries.
+Checked at deposit in every slice and exported with every lead
+list, so a suppressed address cannot re-enter through another
+slice.
+
+Send-ready view: a materialised, reorg-rebuilt view of personal
+addresses at maintainer confidence or better, active status,
+not suppressed, optimally filtered by company attributes when
+enrichment exists. This is the list an operator works down at
+a fixed daily send rate; the CLI renders it directly.
+
+Parked for v2.1, named now so v2 leaves room: temporal
+validity windows on works-at and email edges (superseded, never
+deleted), and company enrichment (size band, location, founded
+year, role signals with provenance) feeding scheduler
+prioritisation so small western startups outrank large
+high-degree companies.
+
 ### Migration
 
 Expand first: new tables and columns beside the old, backfilled
