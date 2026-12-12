@@ -448,6 +448,27 @@ freeform props reliance is deleted. Rollback before cutover is
 ignoring the new tables; after cutover it is the backup restore
 the migrator already requires.
 
+Migration discipline, applying to every future fix and feature,
+not just the v2 cutover:
+
+- A change that alters stored shapes ships with its migration
+  and backfill in the same ticket. Existing user data migrates
+  in place; nothing is dropped that a backfill could recover.
+  Unrecoverable fields get an explicit default plus a counted
+  structured event, never silent loss.
+- The daemon runs pending migrations at service start, before
+  accepting any work, the way Downcroc runs upgrade-head at
+  startup. A failed migration refuses startup with the last-good
+  backup intact and one structured failure event.
+- Every migration first snapshots the data dir (retained until
+  the next successful cycle), logs before/after counts per
+  affected table, and is idempotent: re-running it is a no-op.
+- Offline reads tolerate pre-migration data during the
+  transition window, or refuse with a clear message naming the
+  pending migration. They never guess at old shapes.
+- Migrators are tested against copies of old-shape fixtures,
+  including deliberately damaged rows, before they ship.
+
 ## 4. The slice contract
 
 Every slice exposes one entry point:
