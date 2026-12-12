@@ -5,13 +5,14 @@ not exhaustive: it fixes direction and contracts, not every module
 boundary. Endpoint shapes, config key names, and per-slice splits
 get decided per ticket during the migration, and this file updates
 when they do.
-Scope: build a new lowercase `walkcroc` package beside the deployed
-`leadcrawler`, structured as self-contained vertical slices over a
-small shared kernel, so new scrape behaviours (for example a Google
-Maps path) can be added as one new slice without touching the
-engine, the orchestrator, or the CLI beyond one registry line and
-one config flag. `leadcrawler` keeps running production untouched
-until cutover criteria are met.
+Scope: build a new standalone lowercase `walkcroc` project as a
+sibling of Downcroc under `projects/eff/walkcroc`, structured as
+self-contained vertical slices over a small shared kernel, so new
+scrape behaviours (for example a Google Maps path) can be added as
+one new slice without touching the engine, the orchestrator, or the
+CLI beyond one registry line and one config flag. The deployed
+`leadcrawler` package in this repo keeps running production
+untouched until cutover criteria are met.
 
 This mirrors the architecture discipline already used in Downcroc
 (`contributing/ai-agents.md`): vertical slices, shared primitives in
@@ -153,30 +154,34 @@ Notes on the shape:
   scheduler half of `engine/`. No behaviour changes during the move;
   files keep their contents, only their imports move.
 
-## Parallel build: new walkcroc package
+## Parallel build: new walkcroc project
 
-The rewrite lands in a new lowercase top-level package, `walkcroc`,
-beside the deployed `leadcrawler`. Section 3 above describes the
-inside of `walkcroc/`, not an in-place restructure of the current
-package. Deployed operations keep running `leadcrawler` untouched
-on the VM until cutover.
+The rewrite lands as its own standalone project, `walkcroc`
+(all lowercase), as a sister to Downcroc under `projects/eff/`:
 
 ```text
-repo/
-  src/
-    leadcrawler/       deployed today. VM launch, cron keepalive, and
-                       update path keep pointing here. Fixes only;
-                       no new features.
-    walkcroc/          NEW. The rewrite, built slice by slice.
+projects/eff/
+  downcroc/            existing patterns source (daemon, CLI, config)
+  walkcroc/            NEW standalone project (own pyproject, own git)
+    pyproject.toml
+    src/walkcroc/
       kernel/          frontier, graphdb, extract, fetcher, robots,
                        scheduler, generic_localparts.txt
       slices/          registry.py plus one package per behaviour
       cli/             thin entry point and command modules
       daemon/          service lifecycle and loopback API (target state)
       bootstrap.py     composition root
-  leadcrawler.py       legacy single-file build, stays until cutover
-  walkcroc.py          generated at cutover, not before
+    tests/             acceptance harness and slice tests
+    proposal.md        this document
 ```
+
+Section 3 above describes the inside of `walkcroc/`, not an
+in-place restructure of the deployed package. The current repo
+(`internship/tools/crawler`, published as Logisite/walkcroc) keeps
+running `leadcrawler` on the VM untouched until cutover. At
+cutover, the contents of `projects/eff/walkcroc` become the repo
+source of truth and the legacy single-file `leadcrawler.py` is
+retired in favour of a generated `walkcroc.py`.
 
 Coexistence rules:
 
