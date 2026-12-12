@@ -188,9 +188,11 @@ Coexistence rules:
 - `walkcroc` develops against its own out-dir (local temp dirs in
   tests, `~/hacks/walkcroc-data-test` on the VM for canary runs).
   It never writes to the production `crawl-output` until cutover.
-- Kernel schemas are carried over byte-compatible (frontier tables
-  including `queued_urls`, graph nodes and edges), so cutover
-  reuses the production databases with no migration.
+- Kernel schemas migrate at cutover, once, behind a tested
+  migrator and a pre-cutover database backup. Rollback at
+  cutover is restoring that backup and relaunching
+  `leadcrawler`. After cutover, schema evolution uses normal
+  migrations (ADR-0004).
 - The acceptance harness runs against `leadcrawler` first to record
   expected behaviour, then against each `walkcroc` slice as it
   lands. A slice is done when the harness passes through it.
@@ -753,12 +755,14 @@ watch view, and tree viewer as loopback HTTP clients.
 - Configuration gives the user full power, with auto-reload:
   TOML sections per slice (see the Downcroc map), validated on
   load with unknown keys rejected. A config watcher service
-  hot-reloads non-restart fields live (caps, delays, toggles,
-  worker counts); fields marked restart-required in the schema
-  (daemon host and port, slice enablement) apply on next service
-  restart and say so. A reload that fails validation keeps the
-  last-good config running and logs the structured error.
-- Loopback API on `127.0.0.1` only, per-run bearer token in
+  hot-reloads live, including pool resizes: changing worker
+  counts drains the browser pool gracefully and respawns it at
+  the new size under the supervisor (ADR-0003). Only daemon
+  host and port are restart-required, marked in the schema. A
+  reload that fails validation keeps the last-good config
+  running and logs the structured error.
+- Loopback API on `127.0.0.1:6799` by default (our port; Downcroc
+  uses 8765), per-run bearer token in
   `daemon.token` (0600) under the data dir. Only `/api/health` is
   public. Endpoints: stats, email kinds and sampled emails, walk
   tree for a domain, watch state snapshot (worker groups by
@@ -773,9 +777,10 @@ watch view, and tree viewer as loopback HTTP clients.
   later an event stream), the web client (static bundle served by
   the daemon, session minted through the bearer-gated handoff),
   and the cron keepalive (health endpoint). No client opens the
-  databases in daemon mode. Direct out-dir reads survive only as
-  an explicit offline diagnostic for inspecting a crawl directory
-  while the daemon is down, never as a silent fallback.
+  databases in daemon mode. Direct mode exists only during the
+  migration (pre-daemon parity path in bootstrap) and is retired
+  at the daemon milestone: no client subsystem remains that can
+  run slices without the daemon (ADR-0001).
 - Diagnostics unify on structured events: one JSONL event log per
   data dir (`event.name` plus fields: ids, counts, error class,
   detail, traceback on unexpected failures). `failures.jsonl`
