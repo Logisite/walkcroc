@@ -71,6 +71,7 @@ def _deep_walk(browser, domain: str, max_pages: int, budget_seconds: int, stop_f
     from urllib.parse import urlparse
 
     recs: list[dict] = []
+    dom_host = domain.split(":")[0].lower()
     dstart = time.time()
     ctx = browser.new_context()
     seen: set[str] = set()
@@ -85,7 +86,7 @@ def _deep_walk(browser, domain: str, max_pages: int, budget_seconds: int, stop_f
             host = (urlparse(url).hostname or "").lower()
             if url in seen or any(path.startswith(p) for p in _SKIP_PREFIXES):
                 continue
-            if not (host == domain or host.endswith("." + domain)):
+            if not (host == dom_host or host.endswith("." + dom_host)):
                 continue
             seen.add(url)
             rec = {"domain": domain, "url": url, "ts": time.time(), "attempts": 0, "errors": []}
@@ -106,7 +107,7 @@ def _deep_walk(browser, domain: str, max_pages: int, budget_seconds: int, stop_f
                     for href in links:
                         hh = (urlparse(href).hostname or "").lower()
                         pp = urlparse(href).path or "/"
-                        if (hh == domain or hh.endswith("." + domain)) and href not in seen:
+                        if (hh == dom_host or hh.endswith("." + dom_host)) and href not in seen:
                             if not is_asset_url(href):
                                 cands.append((0 if _START_RE.search(pp) else 1, href))
                     cands.sort(key=lambda x: x[0])
