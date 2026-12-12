@@ -5,11 +5,13 @@ not exhaustive: it fixes direction and contracts, not every module
 boundary. Endpoint shapes, config key names, and per-slice splits
 get decided per ticket during the migration, and this file updates
 when they do.
-Scope: restructure `src/leadcrawler` from horizontal layers to
-self-contained vertical slices over a small shared kernel, so new
-scrape behaviours (for example a Google Maps path) can be added as
-one new slice without touching the engine, the orchestrator, or the
-CLI beyond one registry line and one config flag.
+Scope: build a new lowercase `walkcroc` package beside the deployed
+`leadcrawler`, structured as self-contained vertical slices over a
+small shared kernel, so new scrape behaviours (for example a Google
+Maps path) can be added as one new slice without touching the
+engine, the orchestrator, or the CLI beyond one registry line and
+one config flag. `leadcrawler` keeps running production untouched
+until cutover criteria are met.
 
 This mirrors the architecture discipline already used in Downcroc
 (`contributing/ai-agents.md`): vertical slices, shared primitives in
@@ -150,6 +152,63 @@ Notes on the shape:
 - `kernel/` names the current `store/`, `parse/`, `fetch/`, and the
   scheduler half of `engine/`. No behaviour changes during the move;
   files keep their contents, only their imports move.
+
+## Parallel build: new walkcroc package
+
+The rewrite lands in a new lowercase top-level package, `walkcroc`,
+beside the deployed `leadcrawler`. Section 3 above describes the
+inside of `walkcroc/`, not an in-place restructure of the current
+package. Deployed operations keep running `leadcrawler` untouched
+on the VM until cutover.
+
+```text
+repo/
+  src/
+    leadcrawler/       deployed today. VM launch, cron keepalive, and
+                       update path keep pointing here. Fixes only;
+                       no new features.
+    walkcroc/          NEW. The rewrite, built slice by slice.
+      kernel/          frontier, graphdb, extract, fetcher, robots,
+                       scheduler, generic_localparts.txt
+      slices/          registry.py plus one package per behaviour
+      cli/             thin entry point and command modules
+      daemon/          service lifecycle and loopback API (target state)
+      bootstrap.py     composition root
+  leadcrawler.py       legacy single-file build, stays until cutover
+  walkcroc.py          generated at cutover, not before
+```
+
+Coexistence rules:
+
+- `walkcroc` develops against its own out-dir (local temp dirs in
+  tests, `~/hacks/walkcroc-data-test` on the VM for canary runs).
+  It never writes to the production `crawl-output` until cutover.
+- Kernel schemas are carried over byte-compatible (frontier tables
+  including `queued_urls`, graph nodes and edges), so cutover
+  reuses the production databases with no migration.
+- The acceptance harness runs against `leadcrawler` first to record
+  expected behaviour, then against each `walkcroc` slice as it
+  lands. A slice is done when the harness passes through it.
+- CLI verbs keep their names at cutover (`stats`, `emails`, `tree`,
+  `watch`, `stop`, `update`, plus the mega entry point) so scripts,
+  cron keepalive, and operator habit carry over unchanged. Internal
+  renames (mega becoming a registry loop) stay invisible.
+- Rollback at any point before cutover is deleting `walkcroc/`.
+  Rollback after cutover is relaunching the `leadcrawler` command,
+  which remains in the tree until the daemon milestone settles.
+
+Cutover criteria, all must hold:
+
+- Acceptance harness green on `walkcroc` for every slice that
+  `leadcrawler` ships today.
+- One full canary cycle on the VM against a copy of production
+  data in the test out-dir: same frontier counts, graph kinds, and
+  failure records within noise.
+- `update --check` can land `walkcroc` builds, and `stop` works
+  against the new walker pidfile.
+- The cron keepalive switches its launch line to `walkcroc` in the
+  same deploy that cuts over, with the old line kept in a comment
+  for one rollback step.
 
 ## 4. The slice contract
 
