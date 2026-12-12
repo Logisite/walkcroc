@@ -469,6 +469,29 @@ not just the v2 cutover:
 - Migrators are tested against copies of old-shape fixtures,
   including deliberately damaged rows, before they ship.
 
+Backward compatibility also applies to logic, not only data, so
+future features and bug rewrites never strand existing users:
+
+- Public surfaces evolve additively only: slice ctx fields,
+  result shapes, API endpoints, CLI verbs and flags, and stats
+  JSON fields are added, never removed or silently redefined.
+  A breaking change is a versioned migration with its own
+  ticket, changelog entry, and deprecation window.
+- Config carries a schema version. The loader migrates older
+  config files forward (renamed keys mapped, new keys
+  defaulted) instead of rejecting them; unknown keys from a
+  newer version are tolerated with a warning during the
+  transition window, then rejected once stable, so downgrades
+  degrade loudly instead of refusing to start.
+- Feature additions ship default-off or fully backward
+  compatible: an old config without the new section behaves
+  exactly as the previous version did.
+- Bug rewrites fix behaviour behind the same surfaces. When a
+  fix intentionally changes observable output (a corrected
+  count, a renamed field), the change is additive where
+  possible and called out in release notes with the old and
+  new semantics side by side.
+
 ## 4. The slice contract
 
 Every slice exposes one entry point:
