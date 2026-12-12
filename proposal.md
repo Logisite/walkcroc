@@ -241,9 +241,12 @@ driving adapters (inbound)          driven ports (outbound)
   a database, a browser, or a network.
 - **Driven ports** are the outbound interfaces the core and slices
   depend on: graph deposit, frontier storage, fetcher, failure log.
-  Adapters implement them against SQLite, httpx, or files. Tests
-  substitute fakes at the ports, mirroring the Downcroc rule of
-  faking only external systems.
+  Adapters implement them against SQLite, httpx, or files. Ports
+  are production wiring seams, never test doubles: tests run the
+  real adapters (temp database files, loopback fixture servers).
+  A fake port teaches a slice to assume its contract works; real
+  adapters prove it. This is stricter than the Downcroc rule,
+  which fakes only external systems.
 - **Driving adapters** call inward: CLI commands, the daemon API,
   the keepalive health check, and each slice's `collect` entry
   point. A slice is a driving adapter for its behaviour and a
@@ -298,8 +301,8 @@ other:
   not move.
 - The kernel core depends on nothing outbound. Its rules
   (scoping, prioritisation, reorganisation, classification) are
-  pure functions over port-shaped data, testable with fake
-  adapters.
+  pure functions over plain data, testable directly with no
+  adapters involved at all.
 - The composition root is the only place adapters meet ports.
   Everywhere else, code sees interfaces.
 
@@ -320,8 +323,9 @@ other:
   needs a second behaviour gains a second submodule in its own
   package, not a tendril into a neighbour.
 - Every module stays under the 400-line budget per file and is
-  testable against fake ports alone. If a module needs the full
-  stack to test one rule, the seam is in the wrong place.
+  testable in isolation through its public surface, with real
+  adapters on temp dirs. If a module seems to need a fake port,
+  the seam is in the wrong place.
 
 ## 4. The slice contract
 
@@ -373,8 +377,9 @@ Rules:
 3. Add the flag to config (`gmaps_enabled: bool = False`) and one CLI
    flag (`--with-gmaps`) that sets it. The existing `apply_args`
    pattern covers this.
-4. Tests: fake the external places source only. Drive `collect`
-   against a temp graph and frontier, assert deposits and failures.
+4. Tests: stand up a loopback fixture server for the places
+   source, drive `collect` against real temp graph and frontier
+   adapters, assert deposits and failures.
 5. Done. `stats`, `emails`, `tree`, and `watch` pick up gmaps
    deposits for free because they read the shared graph and frontier.
 
@@ -431,8 +436,10 @@ this rewrite, so rollback never touches data.
 - Black-box where it matters: the harness drives the real cycle over
   loopback HTTP and a real temporary frontier/graph in a temp out
   dir. It does not mock kernel internals.
-- Per-slice tests fake only external services (places API, DNS,
-  registries HTTP, GitHub). Graph and frontier stay real.
+- Per-slice tests use real adapters throughout: real temp
+  databases, loopback fixture servers for external web, DNS,
+  registries HTTP, GitHub, and places endpoints, real local git
+  repos for the clone slice. No mock objects at any port.
 - Existing suites keep running throughout: generic-reject list test,
   scheduler scoping test, extraction tests.
 - Manual verification per deploy: `stats` before/after (frontier
@@ -452,8 +459,8 @@ this rewrite, so rollback never touches data.
 ## 9. Success criteria
 
 - `slices/registry` is the only place listing scrape behaviours.
-- Adding a fake slice in a test requires no engine, CLI, or config
-  edits beyond registry and flag.
+- Adding a test slice requires no engine, CLI, or config edits
+  beyond registry and flag.
 - No file over 400 lines; no module imports another slice.
 - Acceptance harness passes on the new tree with identical expected
   deposits, branches, and failures.
@@ -659,8 +666,9 @@ logs.
 WalkCroc counterpart: bootstrap sub-builders per slice family
 (foundation, http, browser, clone, intel, scheduling), the
 acceptance harness from the migration plan driving the real
-daemon HTTP surface once it exists, fake only external web, DNS,
-GitHub, and places services, isolated XDG homes in tests.
+daemon HTTP surface once it exists, external services replaced
+by loopback fixture servers (never fake ports), isolated XDG
+homes in tests.
 
 ## Daemon target state
 
