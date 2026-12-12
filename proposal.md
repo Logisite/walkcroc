@@ -303,6 +303,26 @@ other:
 - The composition root is the only place adapters meet ports.
   Everywhere else, code sees interfaces.
 
+#### Modularity rules
+
+- The module is the unit of change. A slice package or a kernel
+  submodule exposes one public surface (its entry point and
+  declared ports) and keeps everything else private. Other
+  modules import surfaces, never internals.
+- Modules replace independently: swap a driven adapter without
+  touching its slice, swap a slice without touching the kernel,
+  swap the host (daemon or direct) without touching either.
+- Contracts are versioned and additive. The ctx shape and
+  SliceResult grow fields; they never silently change meaning,
+  so a slice written against an older contract keeps working
+  until its own ticket revisits it.
+- Growth happens inside modules, not between them. A slice that
+  needs a second behaviour gains a second submodule in its own
+  package, not a tendril into a neighbour.
+- Every module stays under the 400-line budget per file and is
+  testable against fake ports alone. If a module needs the full
+  stack to test one rule, the seam is in the wrong place.
+
 ## 4. The slice contract
 
 Every slice exposes one entry point:
