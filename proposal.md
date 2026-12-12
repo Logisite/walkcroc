@@ -254,6 +254,55 @@ driving adapters (inbound)          driven ports (outbound)
   Swapping an adapter (in-memory graph for tests, Camoufox pool
   for browser) is a wiring change in one module.
 
+## Vertical hexagonal architecture
+
+The two structures compose. Vertical slices own features end to
+end. Hexagonal ports own the dependency rules. The kernel core
+sits in the middle, slices wrap around it as driving adapters,
+and every external system enters through a driven adapter.
+
+```text
+driving adapters:   cli commands | daemon api | cron keepalive
+                              |
+                              v
+  slices:  http_walk | browser_walk | clone_mine | dns | gmaps
+                              |
+                              v
+  kernel core: frontier semantics, graph semantics,
+               scheduler rules, classification, policy
+                              ^
+                              |
+driven adapters:   sqlite store | httpx fetcher | camoufox pool
+                   git subprocess | dns client | places client
+```
+
+| Slice | Driving port | Driven ports used | Adapters it owns |
+|---|---|---|---|
+| http_walk | `collect` | frontier queue, deposit, fetch | sitemap and Common Crawl seed clients |
+| browser_walk | `collect` | deposit, failure log, process supervisor | Camoufox pool |
+| clone_mine | `collect` | deposit, process supervisor | git clone and log readers |
+| dns_intel | `collect` | deposit | DNS TXT client |
+| registries | `collect` | deposit | npm and PyPI clients |
+| hn_intel | `collect` | deposit | HN search client |
+| graphwalk | `collect` | graph read, frontier write | none (kernel only) |
+| gmaps | `collect` | deposit, failure log | places client |
+
+Rules that keep the two structures from collapsing into each
+other:
+
+- Slices depend on kernel ports, never on kernel adapters and
+  never on other slices.
+- Adapters depend on ports, never on slices. Swapping the
+  Camoufox pool for a headless runtime is an adapter change
+  inside browser_walk; the slice contract and kernel core do
+  not move.
+- The kernel core depends on nothing outbound. Its rules
+  (scoping, prioritisation, reorganisation, classification) are
+  pure functions over port-shaped data, testable with fake
+  adapters.
+- The composition root is the only place adapters meet ports.
+  Everywhere else, code sees interfaces.
+
 ## 4. The slice contract
 
 Every slice exposes one entry point:
