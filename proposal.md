@@ -329,6 +329,94 @@ other:
   adapters on temp dirs. If a module seems to need a fake port,
   the seam is in the wrong place.
 
+## Graph schema v2 and quality gates
+
+The current graph is nodes (kind, label, props) plus edges (src,
+dst, rel, source, ts) with classification stored as a freeform
+prop. Production symptoms that motivate v2, all observed:
+
+- Kind is written inconsistently per lane, so unclassified
+  deposits pile up between reorganisations (756 at last count)
+  and kind counts only mean something right after a reorg.
+- Person identity fragments across commit names, GitHub logins,
+  HN accounts, and email localparts, with person counts swinging
+  wildly under pruning (12,973 to 21 to 109 in one week).
+- Companies are not entities, so rollups get re-derived from
+  email domains on every ask, and works-at edges barely exist.
+- Edges carry no confidence or recency: a founder address on the
+  company contact page and a name scraped from a blog comment
+  are indistinguishable, as are seen-once and seen-twenty-times.
+- Props are unvalidated JSON, so deposit bugs degrade quality
+  silently (the `pm.me` freemail misclassification is one case).
+
+### Entities
+
+| Entity | Key fields | Notes |
+|---|---|---|
+| Person | cluster id, display name, confidence | One human, many identifiers |
+| EmailAddress | address, kind, kind rule id, first/last seen, seen count | Kind assigned at deposit, never unclassified |
+| Domain | registrable domain | Company grouping key |
+| Company | domain link, enrichment status | Materialised by reorg |
+| Repo | owner/name | Unchanged |
+| Account | platform plus handle | Feeds person clusters |
+
+### Edges
+
+Every edge gains attributes beside provenance source and
+timestamp: first/last seen, seen count, confidence tier
+(published on company site, then registry maintainer, then
+commit header, then HN mention), and status (active,
+superseded). Candidate identity links (`same_as_candidate` with
+a score) sit beside confirmed merges until reorg promotes them.
+
+### Identity resolution
+
+Deterministic rules only, evaluated in reorg:
+
+1. Same email address: same cluster, always.
+2. Same display name plus same email domain: merge candidate.
+3. GitHub login matching a person attached to the same repo
+   org: candidate.
+4. HN username matching a name on a deposit from the same
+   domain: candidate.
+5. Reorg promotes candidates over threshold, records the merge,
+   and keeps superseded person nodes as redirects so history
+   survives.
+
+Works-at edges are derived in reorg: a person whose email
+domain equals a company domain gets a works-at edge at the
+confidence tier of that email.
+
+### Classification at deposit, once
+
+The kernel deposit port classifies every email at write time
+(junk, generic, placeholder, freemail including `pm.me`,
+personal on-seed, third-party) with the same rule on every lane.
+No unclassified pile can form. Entity shapes are validated by
+Pydantic models in the kernel at deposit; invalid deposits are
+rejected with a structured failure record instead of silently
+degrading the graph. Reorg reclassifies only when rules change,
+and records kind changes as events.
+
+### Quality gates in reorganisation
+
+Rendered by `stats` and `watch`, never by querying raw tables:
+
+- Kind distribution and unclassified count (target zero)
+- Person cluster count, pending candidates, orphan rates
+- Source quality histogram: personal emails per confidence tier
+- Per-company person rollups from a materialised view rebuilt
+  during reorg
+
+### Migration
+
+Expand first: new tables and columns beside the old, backfilled
+by a one-time reorg-style pass over existing data. The cutover
+migrator (ADR-0004) then promotes v2 to the only shape and the
+freeform props reliance is deleted. Rollback before cutover is
+ignoring the new tables; after cutover it is the backup restore
+the migrator already requires.
+
 ## 4. The slice contract
 
 Every slice exposes one entry point:
