@@ -483,14 +483,16 @@ future features and bug rewrites never strand existing users:
   newer version are tolerated with a warning during the
   transition window, then rejected once stable, so downgrades
   degrade loudly instead of refusing to start.
-- Feature additions ship default-off or fully backward
-  compatible: an old config without the new section behaves
-  exactly as the previous version did.
-- Bug rewrites fix behaviour behind the same surfaces. When a
-  fix intentionally changes observable output (a corrected
-  count, a renamed field), the change is additive where
-  possible and called out in release notes with the old and
-  new semantics side by side.
+- Feature additions ship default-off. Compatibility protects
+  user data and config, not incorrect behaviour inherited from
+  the prototype: bug fixes may change observable behaviour
+  where the old behaviour was wrong, provided stored data is
+  backfilled and the change is called out with old and new
+  semantics side by side.
+- Bug rewrites fix behaviour behind the same public surfaces.
+  When a fix intentionally changes observable output (a
+  corrected count, a renamed field), the change is additive
+  where possible and never strands existing data or config.
 
 ## 4. The slice contract
 
