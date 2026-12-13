@@ -101,7 +101,7 @@ def _accumulate(stats: dict[str, Any], name: str, result: SliceResult) -> None:
             "skipped": result.skipped,
         }
     elif name == "http":
-        pass  # main crawl folds into the top-level totals, as deployed
+        pass  # main crawl folds into the top-level totals
     else:
         stats[name] = _slice_dict(result)
 
@@ -219,21 +219,25 @@ def _restore_caps(ctx: SliceContext, saved: dict[str, Any]) -> None:
 def _intel_pieces(
     ctx: SliceContext, spec: Spec, domains: list[str]
 ) -> list[tuple[str, Any]]:
+    from itertools import islice
+
     from walkcroc.slices.dns_intel import quanta as dns_quanta
     from walkcroc.slices.graphwalk import collect as graphwalk_collect
     from walkcroc.slices.hn_intel import collect as hn_collect
     from walkcroc.slices.registries import quanta as registries_quanta
 
     beh = spec.behaviours
+    cap = int(spec.caps.get("max_domains_per_iteration") or 20)
+    capped = domains[:cap]
     pieces: list[tuple[str, Any]] = []
     if beh.get("intel_dns"):
-        pieces.extend(dns_quanta(ctx, domains or None))
+        pieces.extend(islice(dns_quanta(ctx, capped or None), cap))
     if beh.get("intel_registries"):
-        pieces.extend(registries_quanta(ctx, domains or None))
+        pieces.extend(islice(registries_quanta(ctx, capped or None), cap))
     if beh.get("intel_hn"):
-        pieces.append(("hn", lambda: _whole(ctx, hn_collect, domains)))
+        pieces.append(("hn", lambda: _whole(ctx, hn_collect, capped)))
     if beh.get("graphwalk"):
-        pieces.append(("graphwalk", lambda: _whole(ctx, graphwalk_collect, domains)))
+        pieces.append(("graphwalk", lambda: _whole(ctx, graphwalk_collect, capped)))
     return pieces
 
 
@@ -284,9 +288,9 @@ def _spec_quanta(
     ctx: SliceContext, spec: Spec, domains: list[str]
 ) -> list[tuple[str, Any]]:
     pieces: list[tuple[str, Any]] = []
-    pieces.extend(_intel_pieces(ctx, spec, domains))
     if spec.behaviours.get("http"):
         pieces.extend(_http_pieces(ctx, spec, domains))
+    pieces.extend(_intel_pieces(ctx, spec, domains))
     pieces.extend(_browser_clone_pieces(ctx, spec, domains))
     return pieces
 
@@ -338,6 +342,7 @@ def _run_specs(ctx: SliceContext, stats: dict[str, Any], specs: list[Spec]) -> N
                     break
                 slot["status"] = "converging"
                 _run_one_quantum(ctx, stats, slice_name, fn, spec, slot)
+                checkpoint(ctx)
             remaining = [
                 d
                 for d in domains

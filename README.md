@@ -207,19 +207,15 @@ pytest, and Radon/Xenon/Vulture complexity and dead-code checks.
 Tests use real adapters only: temp SQLite files, loopback fixture
 servers, real local git repos, and real Camoufox where installed
 (browser legs skip where it is absent and run on the VM). The
-acceptance harness in `tests/acceptance/` drives the sister tree
+acceptance harness in `tests/acceptance/` drives this tree
 alone against a loopback fixture through collapsed cycles.
 
 ## Project status
 
-v1.0.0 replaces the former `leadcrawler` prototype outright. The
-rewrite was built as a sister project against the deployed
-crawler's acceptance harness, migrated the production data with
-count-verified snapshots, and cut over with the launch line and
-cron keepalive switched together (the old line is kept one step
-for rollback in `scripts/keepalive/ping-vm.sh`). Compatibility
-protects user data and config, not inherited buggy behaviour:
-fixes ship with a migration/backfill in the same change and call
-out old vs new semantics.
+v1.0.0. Compatibility protects user data and config, not
+inherited buggy behaviour: fixes ship with a migration/backfill
+in the same change and call out old vs new semantics. Deployment
+keeps the previous launch line commented in
+`scripts/keepalive/ping-vm.sh` for one rollback step.
 
 Licence: see `LICENSE`.

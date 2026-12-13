@@ -9,10 +9,14 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "beautifulsoup4>=4.15.0",
+    "fastapi>=0.168.0",
     "httpx>=0.29.0",
     "lxml>=6.2.1",
     "protego>=0.7.0",
+    "pydantic>=2.14.4",
+    "selectolax>=1.0.2",
     "tqdm>=4.70.1",
+    "uvicorn>=0.56.0",
 ]
 
 [project.scripts]
@@ -25,6 +29,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "basedpyright>=1.40.2",
+    "pytest>=9.2.0",
     "radon>=6.0.1",
     "ruff>=0.17.7",
     "vulture>=2.16",

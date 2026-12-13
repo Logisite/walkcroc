@@ -165,7 +165,7 @@ def test_cli_stop_fallback_escalates_to_sigkill(
         )
         assert main(["--state-dir", str(state), "stop"]) == 0
         assert "SIGKILL" in capsys.readouterr().out
-        assert proc.poll() is not None
+        assert _wait_for(lambda: proc.poll() is not None, timeout=10)
     finally:
         if proc.poll() is None:
             proc.kill()

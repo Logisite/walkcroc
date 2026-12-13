@@ -3,16 +3,12 @@
 Always-on crawler daemon: resumable web walks, browser walks, clone
 mining, and intel collectors extracting every published email with
 provenance into one relationship graph. Python, uv, SQLite, httpx,
-Camoufox. This file is the agent contract for the rewrite described
+Camoufox. This file is the agent contract for the architecture described
 in `proposal.md`. When the two disagree, code wins and this file
 gets updated in the same change.
 
-This project is being built beside the deployed `leadcrawler`
-package (in the WalkCroc repo, sister to Downcroc here in
-`projects/eff/`). Do not disrupt deployed operations: production
-runs `leadcrawler` from its own out-dir until the cutover criteria
-in `proposal.md` pass. This package develops against its own test
-out-dirs only.
+This package is the product. It develops against its own test
+out-dirs only; production state lives in the daemon data dir.
 
 ## Architecture in one paragraph
 
@@ -197,8 +193,8 @@ One taxonomy, applied uniformly:
   delays, toggles, worker counts). Restart-required fields are
   marked in the schema and say so. Failed reloads keep last-good.
 - Kernel schemas (frontier tables including the branch queue,
-  graph nodes and edges) stay byte-compatible with the deployed
-  crawler, so cutover reuses production databases untouched.
+  graph nodes and edges) are versioned in the schema_meta table
+  and evolve only through migrations with backups.
 
 ## Logging and assessment
 
@@ -245,7 +241,7 @@ One taxonomy, applied uniformly:
   prioritisation, so on-spec small western startups outrank
   large high-degree companies.
 - Schema changes follow the migrator discipline: expand beside
-  the old shape, backfill, contract at cutover, always backed
+  the old shape, backfill, contract in a follow-up, always backed
   up first.
 
 ## Migration discipline
@@ -271,7 +267,7 @@ One taxonomy, applied uniformly:
 - Config carries a schema version and migrates forward on load:
   old files keep working with new keys defaulted. Features ship
   default-off. Compatibility protects user data and config, not
-  incorrect behaviour from the prototype: bug fixes may change
+  incorrect behaviour from earlier releases: bug fixes may change
   observable behaviour where the old behaviour was wrong,
   provided data is backfilled and the change is called out.
 
@@ -291,8 +287,7 @@ One taxonomy, applied uniformly:
   through a full cycle (pass 1, budget cut to partial, deepen,
   browser drain mini-walk, clone header find, one forced failure
   with both attempts logged), asserting emails, branches, and
-  failures. It runs against the deployed package first to record
-  expected behaviour, then against each landed slice.
+  failures. It runs against this tree alone.
 - Never mock kernel internals. Isolate HOME and XDG dirs so tests
   never touch real config, databases, or logs.
 
@@ -312,9 +307,8 @@ One taxonomy, applied uniformly:
   per-file ignores in project config where a rule is wrong by
   design, scoped to tests (assert usage and fixed-argv fixture
   subprocesses), each justified in the config comment.
-- There is no v0. The deployed crawler is the discarded
-  prototype; walkcroc ships at 1.0.0 from its first commit.
-  Versions only move forward from there.
+- Versions only move forward. walkcroc ships at 1.0.0; every
+  release after that is an upgrade with migration discipline.
 - Mypy is strict everywhere, including copied kernel modules:
   `disallow_untyped_defs` is on for the whole package with no
   relaxed overrides. Legacy code gets annotated as it lands
@@ -372,9 +366,9 @@ One taxonomy, applied uniformly:
 
 ## Migration order
 
-1. Acceptance harness against the deployed package (record
+1. Acceptance harness against a loopback fixture (record
    expected behaviour).
-2. Kernel modules moved with contents unchanged; old import paths
+2. Kernel modules with contents unchanged; old import paths
    shimmed during transition.
 3. Registry, bootstrap, and ctx contract skeleton.
 4. Slices in order: dns intel (pilot), registries, hn intel,
@@ -382,6 +376,5 @@ One taxonomy, applied uniformly:
 5. Orchestrator collapses to the registry loop over the ctx.
 6. Daemon milestone: lifecycle, supervisor, loopback API, CLI as
    thin client, cron keepalive against the health endpoint.
-7. Cutover only when every criterion in `proposal.md` passes.
-   Rollback before cutover is deleting this package. Rollback
-   after cutover is relaunching the deployed command.
+7. Desired-state reconciliation: specs in desired/*.toml, dual
+   execution modes selected at startup for A/B comparison.

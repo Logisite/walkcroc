@@ -85,6 +85,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "apply":
         return _apply_cmd(args.state_dir, args.files)
     client = Client(args.state_dir)
+    if args.command == "export":
+        client.timeout = 30.0
     try:
         return _dispatch(client, args)
     except ClientError as e:
