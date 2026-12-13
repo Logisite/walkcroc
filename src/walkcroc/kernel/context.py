@@ -1,0 +1,84 @@
+"""Slice context: the ports every slice receives, built by bootstrap."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import threading
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+from walkcroc.kernel.config import CrawlConfig
+from walkcroc.kernel.frontier import Frontier
+from walkcroc.kernel.graphdb import GraphDB
+from walkcroc.kernel.scheduler import is_junk_email, reclassify
+
+
+class BrowserFleetPort(Protocol):
+    def map_tasks(
+        self,
+        tasks: Sequence[tuple[str, int, int, str | None]],
+        stop: threading.Event,
+    ) -> list[list[dict[str, Any]]] | None: ...
+
+
+@dataclass
+class SliceResult:
+    pages: int = 0
+    emails: int = 0
+    errors: int = 0
+    skipped: int = 0
+
+
+@dataclass
+class SliceContext:
+    graph: GraphDB
+    frontier: Frontier
+    seeds: set[str]
+    config: CrawlConfig
+    out_dir: Path
+    deep_domains: list[str] = field(default_factory=list)
+    stop: threading.Event = field(default_factory=threading.Event)
+    processes: set[subprocess.Popen[str]] = field(default_factory=set)
+    browser_fleet: BrowserFleetPort | None = None
+    metrics: dict[str, Any] = field(default_factory=dict)
+
+    def close(self) -> None:
+        self.frontier.close()
+        self.graph.close()
+
+    def deposit_email(
+        self,
+        email: str,
+        source_url: str,
+        person: str | None = None,
+        person_kind: str = "person",
+    ) -> bool:
+        email = email.lower()
+        if is_junk_email(email):
+            return False
+        if reclassify(email, self.seeds) in ("generic", "placeholder"):
+            return False
+        if person:
+            self.graph.add_edge(
+                person_kind, person, "has_email", "email", email, source_url
+            )
+        self.graph.add_edge("page", source_url, "found_on", "email", email, source_url)
+        return True
+
+    def log_failure(
+        self, lane: str, url: str, error: str, domain: str = "", attempt: int = 1
+    ) -> None:
+        entry = {
+            "ts": time.time(),
+            "lane": lane,
+            "domain": domain,
+            "url": url,
+            "attempt": attempt,
+            "error": str(error)[:300],
+        }
+        with (self.out_dir / "failures.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry) + "\n")

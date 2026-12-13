@@ -1,46 +1,72 @@
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
 [project]
-name = "leadcrawler"
+name = "walkcroc"
 version = "1.0.0"
-description = "Exhaustive, resumable email-yielding web crawler + intel graph for internship lead generation (robots-aware, multi-source, no hardcoded seeds)"
+description = "Add your description here"
 readme = "README.md"
-license = { text = "MIT" }
-requires-python = ">=3.11"
-authors = [{ name = "internship-leads project" }]
-keywords = ["crawler", "lead-generation", "email-harvesting", "osint", "httpx", "camoufox"]
+authors = [
+    { name = "Logisite", email = "282644406+Logisite@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
 dependencies = [
-    "httpx>=0.27",
-    "beautifulsoup4>=4.12",
-    "lxml>=5.0",
-    "protego>=0.3",
-    "tqdm>=4.66",
-    "alembic>=1.13",
-    "sqlalchemy>=2.0",
-    "pydantic>=2.0",
+    "beautifulsoup4>=4.15.0",
+    "httpx>=0.29.0",
+    "lxml>=6.2.1",
+    "protego>=0.7.0",
+    "tqdm>=4.70.1",
 ]
 
-[project.optional-dependencies]
-dev = ["pytest>=8.0"]
-browser = ["camoufox>=0.4; python_version < '3.15'"]
+[project.scripts]
+walkcroc = "walkcroc.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.12.24,<0.13.0"]
+build-backend = "uv_build"
 
 [dependency-groups]
-dev = ["pytest>=8.0"]
+dev = [
+    "basedpyright>=1.40.2",
+    "radon>=6.0.1",
+    "ruff>=0.17.7",
+    "vulture>=2.16",
+    "xenon>=0.9.3",
+]
 
-[project.scripts]
-leadcrawler = "leadcrawler.cli.console:main"
+[tool.ruff]
+line-length = 88
+target-version = "py312"
 
-[project.urls]
-Homepage = "https://github.com/example/leadcrawler"
+[tool.ruff.lint]
+select = [
+    "E", "F", "I", "UP", "B", "SIM", "RET", "C4", "A",
+    "PLE", "PLW", "RUF", "S", "PT", "ASYNC",
+    "ANN", "SLF", "TRY", "PERF", "G", "T20", "LOG", "W", "RSE", "EM", "PTH",
+]
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/leadcrawler"]
+[tool.ruff.lint.per-file-ignores]
+# Tests assert by design (S101) and invoke the resolved git binary
+# with fixed argv against local fixture repos (S603).
+# Production code keeps both rules fully enforced.
+"tests/**" = ["S101", "S603"]
 
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["src"]
+# The gate runner prints stage tails and invokes fixed stage argv by design.
+"scripts/gate.py" = ["T20", "S603"]
 
-[tool.uv]
-package = true
+# Vulture whitelist imports exist only to be referenced by the scan.
+"whitelist.py" = ["F401"]
+
+# Clone mining spawns the resolved git binary with fixed argv, no shell.
+"src/walkcroc/slices/clone_mine/**" = ["S603"]
+
+# Browser pool workers each hold one process-global browser by design;
+# the fork initializer and respawn path are the only writers.
+"src/walkcroc/slices/browser_walk/pool.py" = ["PLW0603"]
+
+# The stdlib handler override must keep BaseHTTPRequestHandler's exact
+# log_message signature (parameter named format, untyped varargs).
+"src/walkcroc/daemon/app.py" = ["A002", "ANN401"]
+
+[tool.basedpyright]
+typeCheckingMode = "strict"
+pythonVersion = "3.12"
+include = ["src/walkcroc"]
+

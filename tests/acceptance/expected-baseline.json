@@ -1,0 +1,4 @@
+{
+  "deepen_emails": ["alice@fixture.dev", "bob@fixture.dev", "carol@fixture.dev"],
+  "resume_emails": ["alice@fixture.dev", "bob@fixture.dev", "carol@fixture.dev"]
+}

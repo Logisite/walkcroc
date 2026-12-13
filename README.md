@@ -1,112 +1,225 @@
-# leadcrawler
+# WalkCroc
 
-Exhaustive, resumable email-yielding web crawler + intel graph for
-internship lead generation. Robots-aware, multi-source, **no hardcoded
-seed lists** — domains come from project files, YC batch JSON, Hacker
-News threads, certificate-transparency logs, Common Crawl, package
-registries, DNS, GitHub, and outbound-link expansion.
+WalkCroc is an exhaustive, resumable crawler that finds small
+AI-software startups, walks their sites, repositories, registries,
+DNS records, and hiring threads, and extracts published personal
+email addresses with provenance into a queryable graph. It is built
+for lead generation: it finds and enriches companies and contacts,
+and stops there.
 
-Built for `/root/projects/internship/`. Findings flow into that project's
-Markdown lead files; this package is the engine.
+WalkCroc v1 is a daemon, not a script. A single long-lived daemon
+owns all crawl state (frontier, graph, browser fleet, config) and
+serves a loopback-only API. The CLI, the watch view, and cron are
+thin clients of that API. There is no direct-database mode.
 
-## Layout (layered, bottom-up)
+## Architecture
 
 ```text
-src/leadcrawler/
-  core/     config.py (tunables/wordlists) · models.py (pydantic boundary models)
-  fetch/    robots.py (protego) · fetcher.py (httpx) · sitemap.py
-  parse/    extract.py (BeautifulSoup, mailto/cfemail/de-obfuscation, classification)
-  store/    frontier.py (SQLite resume) · graphdb.py (people/companies/repos/emails graph)
-  intel/    github.py · registries.py · dns.py · hn.py · archive.py · graphwalk.py · seeds.py
-  engine/   engine.py (domain-parallel BFS, supervisor fallbacks, browser queue)
-  cli/      cli.py (argparse, continuous mode, STOP file, signals)
-alembic/    schema migrations for the SQLite stores (baseline 0001)
-tests/      smoke (fixture HTTP server) · graph deposits · clone-mode mining
-browser_worker_vm.py   Camoufox sidecar that runs on the Cloud Shell VM
-discover_domains.py    appends NEW domains w/ provenance to leads/discovered-domains.tsv
-make_registry.py       regenerates leads/all-domains.txt from live state
-leadcrawler.py         generated single-file build (package is the source of truth)
+                    desired/*.toml (user intent)
+                              |
+                        daemon (reconciler)
+          +-------------------+--------------------+
+          |                   |                    |
+      scheduler           supervisor           HTTP API
+   (spec quanta,       (process groups,        (health, ready,
+    fair queueing)      fleet, config           stats, emails,
+          |              watcher, lock)          tree, watch,
+          v                   |                   export, stop)
+   +-------------+            v                    |
+   |   slices    |      browser fleet              |
+   | http,       |      (persistent workers,       |
+   | browser,    |       pull from queue)         CLI / cron
+   | clone, dns, |                                 /
+   | registries, |                                /
+   | hn, graph)  | <-----------------------------+
+   +------+------+
+          |
+   +------+---------------------------------------+
+   |                 kernel core                  |
+   | frontier · graph · extract · fetcher · robots |
+   | scheduler (filter/classify) · config · migrate|
+   +------------------------------------------------+
 ```
 
-## Install
+- **Kernel** (`src/walkcroc/kernel/`): host-free domain core. The
+  SQLite frontier (resume state, durable branch queue, browser
+  queue) and graph (nodes/edges with provenance), extraction,
+  polite fetching (robots, delays, `Retry-After`), and email
+  classification (junk/generic/placeholder filtering at deposit).
+- **Slices** (`src/walkcroc/slices/`): vertical behaviours, one
+  package each (http walk, browser walk, clone mining, DNS,
+  registries, HN intel, graph expansion). Slices never import each
+  other; they communicate through kernel data — the frontier branch
+  queue, graph deposits, the browser queue, config, and the failure
+  log. Each slice exposes `collect(ctx)` and optionally `quanta(ctx)`
+  for granular scheduling.
+- **Daemon** (`src/walkcroc/daemon/`): lifecycle (flock instance
+  lock with pid, per-run 0600 bearer token, `service.json`
+  registry), supervision (process groups, config watcher, browser
+  fleet with graceful resize and respawn), desired-state specs,
+  and the loopback API.
+- **Bootstrap** (`src/walkcroc/bootstrap/`): the composition root
+  and the two execution modes. *Cycle mode* iterates enabled
+  slices in registry order. *Reconcile mode* converges declared
+  specs: per-spec quanta in weighted fair order, checkpointed
+  after every quantum, crash-isolated so a failed piece returns
+  to its durable queue.
+- **CLI** (`src/walkcroc/cli/`): thin httpx client plus `serve`
+  and `init`. No database access anywhere in the client.
+
+The browser fleet is daemon-owned: persistent Camoufox workers
+pull queued pages only when free. Resizing drains excess workers
+after their current page; survivors keep pulling. Dead workers
+are respawned with backoff and a structured event; init failures
+latch unavailable instead of crash-looping.
+
+## Quickstart
+
+Requires Python 3.12+.
 
 ```bash
-uv sync                      # project env (pyproject.toml)
-# or system-wide:
-uv pip install --system httpx beautifulsoup4 lxml protego tqdm alembic sqlalchemy pydantic
+uv sync
+uv run walkcroc init            # scaffolds config.toml + desired/example-hunt.toml
+uv run walkcroc serve           # daemon on 127.0.0.1:6799, flock-locked
 ```
 
-## Run
-
-Operator console (all commands; `leadcrawler explain` prints usage):
+In a second terminal:
 
 ```bash
-leadcrawler crawl --from-project --workers 16 --max-pages 10 --max-domains 40
-leadcrawler crawl --from-project --continuous --cycle-sleep 180 \
-    --intel-dns --intel-registries --intel-hn --intel-github --github-mode clone \
-    --graph-expand-depth 1
-leadcrawler discover --sources yc,hn,hn-show,outbound   # appends NEW domains w/ provenance
-leadcrawler registry                                    # regenerates all-domains.txt
-leadcrawler stats                                       # frontier/graph/results status JSON
-leadcrawler stop                                        # graceful halt (touch STOP)
+uv run walkcroc status                          # per-spec convergence
+uv run walkcroc watch                           # live snapshot stream (1s)
+uv run walkcroc stats                           # frontier + graph counts
+uv run walkcroc emails example.dev              # published addresses + provenance
+uv run walkcroc export > emails.tsv             # tap the full export to a file
+uv run walkcroc export --format jsonl --out emails.jsonl
+uv run walkcroc stop                            # graceful drain, then exit
 ```
 
-The engine CLI also works directly (`python3 -m leadcrawler.cli.cli ...`);
-`leadcrawler crawl --help` shows every engine flag. `crawl` is the only
-command that takes engine flags — see its help after the subcommand.
+Declare intent in `~/.local/state/walkcroc/desired/*.toml`
+(generated by `init`, safe to edit and commit to your dotfiles):
 
-Key flags: `--workers --max-pages --max-depth --delay --budget --max-domains
---out-dir --with-crtsh --with-commoncrawl --intel-{github,registries,dns,hn,
-archive} --github-mode {api,clone,both} --graph-expand-depth --no-robots
---proxy` (opt-in; default direct egress).
+```toml
+schema_version = 1
 
-## Outputs (append-only, resumable)
+[spec]
+name = "hunt"
+kind = "hunt"                 # hunt | exhaust | drain | audit
+priority = 10
+completion = "continuous"     # continuous | exhausted | until_emails:<n>
 
-`results.jsonl` (one line per page, fsynced per page) · `frontier.db`
-(SQLite WAL resume) · `graph.db` (relationship graph) · `browser_queue.jsonl`
-(JS-empty pages for the Camoufox sidecar) · `state.json` (crash checkpoint)
-· `crawler.log`. Restarting the same command skips finished domains.
+[targets]
+domains = ["example.dev"]
+selectors = ["pending"]       # pending | partial | yielding | browser_queue
 
-## Schema migrations (Alembic)
+[behaviours]
+http = true
+browser = true
+clone = false
+intel_dns = true
+
+[caps]
+max_pages_per_domain = 25
+browser_workers = 4
+```
 
 ```bash
-alembic upgrade head        # baseline: graph nodes/edges + frontier domains/visited
-LEADCRAWLER_DB=/path/to.db alembic upgrade head   # non-default location
+uv run walkcroc plan desired/my-hunt.toml   # dry-run diff, executes nothing
+uv run walkcroc apply desired/my-hunt.toml  # validate + atomic-write; daemon picks it up
 ```
 
-## Tests
+`config.toml` holds machine-local daemon settings only (bind,
+caps defaults, toggles). Behaviour belongs in specs. The daemon
+mode is chosen at startup: `[daemon] mode = "cycle" | "reconcile"`
+in config (restart-required, reported in health), or
+`serve --mode`. With specs present, `auto` selects reconcile.
+
+## Output formats
+
+Everything is machine-readable. The API is the primary surface:
+
+- `GET /api/health` — liveness only: status, service, phase,
+  config version, restart-required fields, pid, uptime
+- `GET /api/ready` — readiness: DB write probe + fleet state,
+  503 when degraded
+- `GET /api/stats` — frontier domain counts, visited URLs, graph
+  node kinds and edge count
+- `GET /api/emails?domain=&limit=&offset=` — paginated emails with
+  `found_on` provenance (per-domain shape preserved and extended,
+  all-emails when no domain is given)
+- `GET /api/tree?domain=` — frontier status and queued branches
+- `GET /api/watch` — snapshot: phase, mode, specs, per-slice and
+  per-spec quantum metrics, heartbeat age, last checkpoint, fleet
+  state, recent failures
+- `GET /api/status` — per-spec convergence state
+- `POST /api/plan` — validate a spec against live frontier state
+- `POST /api/stop` — idempotent graceful drain
+
+On disk, the data dir holds `state.json` (checkpoint after every
+quantum: frontier/graph stats plus metrics), `heartbeat`,
+`http_results.jsonl`, `browser_results.jsonl`,
+`deep_results.jsonl`, `failures.jsonl`, `events.jsonl`,
+`browser_queue.jsonl`, and the SQLite stores `frontier.db` /
+`graph.db`. The state dir holds `service.json`, `daemon.token`,
+`config.toml`, `desired/`, and structured event logs. Emails with
+provenance are also available without SQLite: `walkcroc export`
+writes TSV (`email<TAB>source_url` per pair) or JSONL
+(`{"email": ..., "found_on": [...]}`) to stdout or a file.
+
+## Operations
+
+- **Locking**: a second `serve` is refused by the flock instance
+  lock, naming the running pid. A stale lock from a dead pid is
+  stolen cleanly at next start; orphaned browser/clone groups are
+  reaped before work is accepted.
+- **Auth**: loopback bind only, Host allowlist, constant-time
+  bearer token (per-run, 0600), auth failures logged. Health is
+  public; everything else is gated. Bounded concurrency sheds
+  overload with 503 instead of unbounded threads.
+- **Config**: schema-validated TOML, debounced watcher, last-good
+  rollback on invalid files, restart-required fields reported in
+  health and reload events, version counter visible in the API.
+  `browser_workers` resizes the live fleet between browser pages.
+- **Migration**: the daemon snapshots both databases (SQLite
+  backup API) before running pending schema migrations at
+  startup, backfills damaged rows with counted repairs, verifies
+  per-table counts before/after, and refuses startup on failure
+  with the last-good backup intact. Rollback is restoring the
+  snapshot.
+- **Stop**: drains to the current quantum boundary, SIGTERM grace,
+  then SIGKILL, verifies every registered process group dead and
+  reaped, checkpoints (WAL truncate), releases lock and token.
+  CLI `stop` falls back to registry-pid signal escalation when
+  the API is unreachable. A second signal force-exits.
+
+## Development
+
+One chained gate, no piecemeal test runs:
 
 ```bash
-python3 -m pytest tests/ -q     # 3 suites: smoke (fixture HTTP server), graph deposits, clone mining
-# or without pytest:
-PYTHONPATH=src python3 tests/test_smoke.py
-PYTHONPATH=src python3 tests/test_graph.py
-PYTHONPATH=src python3 tests/test_github_clone.py
+uv run python scripts/gate.py            # lint, types, tests, metrics
+uv run python scripts/gate.py --lint     # single stage
 ```
 
-## Operator console (`leadcrawler` entry point)
+Stage logs land in `logs/gate/`. The gate enforces Ruff (including
+annotations, security, and style rules), BasedPyright strict,
+pytest, and Radon/Xenon/Vulture complexity and dead-code checks.
 
-| Command | What it does |
-|---|---|
-| `leadcrawler crawl [engine flags]` | Run the crawler (`crawl --help` shows engine flags) |
-| `leadcrawler discover --sources yc,hn,hn-show,outbound,crtsh,gh-trending` | Append NEW domains w/ provenance to `leads/discovered-domains.tsv` |
-| `leadcrawler registry` | Regenerate `leads/all-domains.txt` from live state |
-| `leadcrawler stats [--out-dir DIR]` | Frontier/graph/results/discovery status as JSON |
-| `leadcrawler explain` | Print usage docs |
-| `leadcrawler stop [--out-dir DIR]` | Graceful halt (touch STOP in out-dir) |
+Tests use real adapters only: temp SQLite files, loopback fixture
+servers, real local git repos, and real Camoufox where installed
+(browser legs skip where it is absent and run on the VM). The
+acceptance harness in `tests/acceptance/` drives the sister tree
+alone against a loopback fixture through collapsed cycles.
 
-State saving: every page flush+fsyncs `results.jsonl`, checkpoints the
-SQLite frontier (WAL truncate) and writes `state.json`; the VM deep
-crawler mirrors this with per-page fsync + a `.state.json` sidecar and
-resumes from its JSONL on restart. Kill either walker mid-page and
-restarting the same command continues where it stopped.
+## Project status
 
-Schema: `alembic upgrade head` creates graph/frontier tables (baseline
-0001; `LEADCRAWLER_DB` overrides the DB path).
+v1.0.0 replaces the former `leadcrawler` prototype outright. The
+rewrite was built as a sister project against the deployed
+crawler's acceptance harness, migrated the production data with
+count-verified snapshots, and cut over with the launch line and
+cron keepalive switched together (the old line is kept one step
+for rollback in `scripts/keepalive/ping-vm.sh`). Compatibility
+protects user data and config, not inherited buggy behaviour:
+fixes ship with a migration/backfill in the same change and call
+out old vs new semantics.
 
-## Rules baked in
-
-Only printed/published addresses count as found · conflicts stay flagged ·
-demo/testimonial/third-party addresses are excluded by classification ·
-generic inboxes are labelled, never mixed with personal leads. See
-`notes/email-routes.md` and `notes/how-to-update.md` in the project root.
+Licence: see `LICENSE`.

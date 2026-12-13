@@ -1,0 +1,89 @@
+"""Browser worker pool: one Camoufox device per process."""
+
+from __future__ import annotations
+
+import importlib
+import multiprocessing as mp
+import os
+from contextlib import suppress
+from multiprocessing.pool import Pool
+from typing import Any, Protocol, cast
+
+from walkcroc.slices.browser_walk.deep import deep_walk
+from walkcroc.slices.browser_walk.render import BrowserLike
+
+_browser: Any = None
+_browser_cm: Any = None
+
+
+class BrowserCM(Protocol):
+    def __enter__(self) -> BrowserLike:
+        raise NotImplementedError
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        del exc_type, exc, tb
+        raise NotImplementedError
+
+
+def open_browser() -> BrowserCM:
+    sync_api: Any = importlib.import_module("camoufox.sync_api")
+    camoufox: Any = sync_api.Camoufox
+    return cast(
+        BrowserCM,
+        camoufox(headless=True, humanize=True, os="linux", locale="en-US"),
+    )
+
+
+def init_browser_worker() -> None:
+    global _browser, _browser_cm
+    _browser_cm = open_browser()
+    _browser = _browser_cm.__enter__()
+
+
+def reset_browser() -> None:
+    global _browser, _browser_cm
+    with suppress(Exception):
+        if _browser_cm is not None:
+            _browser_cm.__exit__(None, None, None)
+    _browser_cm = None
+    _browser = None
+    init_browser_worker()
+
+
+def _closed(recs: list[dict[str, Any]]) -> bool:
+    return any("has been closed" in str(r.get("error") or "") for r in recs)
+
+
+def _error_rec(domain: str, e: Exception) -> dict[str, Any]:
+    return {
+        "domain": domain,
+        "url": f"https://{domain}/",
+        "attempts": 2,
+        "errors": [str(e)[:200]],
+        "error": str(e)[:200],
+        "emails": [],
+    }
+
+
+def pool_deep(task: tuple[str, int, int, str | None]) -> list[dict[str, Any]]:
+    domain, max_pages, budget, start_url = task
+    try:
+        recs = deep_walk(_browser, domain, max_pages, budget, None, start_url)
+    except Exception as e:
+        recs = [_error_rec(domain, e)]
+    if _closed(recs):
+        reset_browser()
+        respawned = False
+        with suppress(Exception):
+            recs = deep_walk(_browser, domain, max_pages, budget, None, start_url)
+            respawned = True
+        if respawned:
+            for rec in recs:
+                rec["respawned"] = True
+    for rec in recs:
+        rec["worker"] = os.getpid()
+    return recs
+
+
+def browser_pool(n: int) -> Pool:
+    return mp.get_context("fork").Pool(processes=n, initializer=init_browser_worker)
