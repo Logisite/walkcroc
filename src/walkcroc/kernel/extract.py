@@ -29,13 +29,8 @@ from walkcroc.kernel.config import (
     PLACEHOLDER_DOMAINS,
 )
 
-try:
-    from bs4 import BeautifulSoup
-except Exception:  # pragma: no cover
-    BeautifulSoup = None  # type: ignore
-
 if TYPE_CHECKING:
-    from bs4 import BeautifulSoup as _SoupBase
+    from selectolax.lexbor import LexborHTMLParser
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _AT_FORMS = [
@@ -135,36 +130,37 @@ def _add_email(hits: dict[str, str], email: str, source: str) -> None:
         hits[e] = source
 
 
-def _parse_soup(html_text: str) -> _SoupBase | None:
-    if BeautifulSoup is None or not html_text:
+def _parse_doc(html_text: str) -> LexborHTMLParser | None:
+    if not html_text:
         return None
     try:
-        return BeautifulSoup(html_text, "lxml")
+        from selectolax.lexbor import LexborHTMLParser as _Parser
     except Exception:
-        try:
-            return BeautifulSoup(html_text, "html.parser")
-        except Exception:
-            return None
+        return None
+    try:
+        return _Parser(html_text)
+    except Exception:
+        return None
 
 
-def _source_text(soup: _SoupBase | None, html_text: str) -> tuple[str, str]:
-    if soup is not None:
-        title = (
-            (soup.title.string or "").strip()
-            if soup.title and soup.title.string
-            else ""
-        )
-        return title, soup.get_text(" ")
+def _source_text(doc: LexborHTMLParser | None, html_text: str) -> tuple[str, str]:
+    if doc is not None:
+        title_node = doc.css_first("title")
+        title = title_node.text().strip() if title_node is not None else ""
+        body = doc.body
+        if body is not None:
+            return title, body.text(separator=" ")
+        return title, doc.text(separator=" ")
     return "", re.sub(r"<[^>]+>", " ", html_text or "")
 
 
 def _harvest_hrefs(
-    soup: _SoupBase, base_url: str, hits: dict[str, str], links: list[str]
+    doc: LexborHTMLParser, base_url: str, hits: dict[str, str], links: list[str]
 ) -> None:
     from urllib.parse import urljoin
 
-    for a in soup.select("a[href]"):
-        raw_href = a.get("href")
+    for a in doc.css("a[href]"):
+        raw_href = a.attributes.get("href")
         href = raw_href.strip() if isinstance(raw_href, str) else ""
         if href.lower().startswith("mailto:"):
             for e in EMAIL_RE.findall(unquote(href[7:])):
@@ -173,9 +169,9 @@ def _harvest_hrefs(
             links.append(urljoin(base_url, href))
 
 
-def _harvest_cfemail(soup: _SoupBase, hits: dict[str, str]) -> None:
-    for el in soup.select("[data-cfemail]"):
-        cf_val = el.get("data-cfemail")
+def _harvest_cfemail(doc: LexborHTMLParser, hits: dict[str, str]) -> None:
+    for el in doc.css("[data-cfemail]"):
+        cf_val = el.attributes.get("data-cfemail")
         decoded = cf_decode(cf_val if isinstance(cf_val, str) else "")
         if "@" in decoded:
             _add_email(hits, decoded, "cfemail")
@@ -186,8 +182,8 @@ def extract_from_html(
 ) -> PageExtraction:
     """Full extraction for one fetched page. Never raises on bad HTML."""
     out = PageExtraction()
-    soup = _parse_soup(html_text)
-    out.title, text = _source_text(soup, html_text)
+    doc = _parse_doc(html_text)
+    out.title, text = _source_text(doc, html_text)
     text = re.sub(r"\s+", " ", text)
     out.text = text
 
@@ -197,9 +193,9 @@ def extract_from_html(
     for e in EMAIL_RE.findall(deobfuscate(text)):
         _add_email(hits, e, "obfuscated")
 
-    if soup is not None:
-        _harvest_hrefs(soup, base_url, hits, out.links)
-        _harvest_cfemail(soup, hits)
+    if doc is not None:
+        _harvest_hrefs(doc, base_url, hits, out.links)
+        _harvest_cfemail(doc, hits)
 
     for email, source in hits.items():
         out.emails.append(
