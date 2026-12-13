@@ -5,10 +5,13 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
-import sqlite3
 import time
 from pathlib import Path
 from typing import Any
+
+from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy.orm import Session
+from sqlalchemy.sql import Select
 
 from walkcroc.kernel.config import (
     FREEMAIL_DOMAINS,
@@ -16,6 +19,7 @@ from walkcroc.kernel.config import (
     PLACEHOLDER_DOMAINS,
 )
 from walkcroc.kernel.graphdb import GraphDB
+from walkcroc.kernel.persistence import Edge, Node
 
 log = logging.getLogger(__name__)
 
@@ -166,17 +170,21 @@ def reclassify(email: str, seed_domains: set[str]) -> str:
 
 
 def _add_degree(
-    conn: sqlite3.Connection, wanted: set[str], degree: dict[str, int], query: str
+    session: Session,
+    wanted: set[str],
+    degree: dict[str, int],
+    query: Select[str, int],
 ) -> None:
-    for label, deg in conn.execute(query):
+    for label, deg in session.execute(query).all():
         if label in wanted:
-            degree[label] = degree.get(label, 0) + int(deg or 0)
+            degree[str(label)] = degree.get(str(label), 0) + int(deg or 0)
 
 
-def _count_emails(conn: sqlite3.Connection, wanted: set[str]) -> dict[str, int]:
+def _count_emails(session: Session, wanted: set[str]) -> dict[str, int]:
     email_count: dict[str, int] = {}
-    for (em,) in conn.execute("SELECT label FROM nodes WHERE kind='email'").fetchall():
-        h = em.partition("@")[2].lower()
+    rows = session.execute(select(Node.label).where(Node.kind == "email")).all()
+    for (em,) in rows:
+        h = str(em).partition("@")[2].lower()
         if h in wanted:
             email_count[h] = email_count.get(h, 0) + 1
         else:
@@ -193,24 +201,22 @@ def _graph_scores(
     graph: GraphDB, wanted: set[str]
 ) -> tuple[dict[str, int], dict[str, int]]:
     degree: dict[str, int] = {}
-    with graph.locked_connection() as conn:
-        _add_degree(
-            conn,
-            wanted,
-            degree,
-            "SELECT n.label, COUNT(e.src) FROM nodes n "
-            "LEFT JOIN edges e ON e.src=n.id "
-            "WHERE n.kind='domain' GROUP BY n.id",
+    with graph.transaction() as session:
+        out_q = (
+            select(Node.label, func.count(Edge.src))
+            .outerjoin(Edge, Edge.src == Node.id)
+            .where(Node.kind == "domain")
+            .group_by(Node.id, Node.label)
         )
-        _add_degree(
-            conn,
-            wanted,
-            degree,
-            "SELECT n.label, COUNT(e.dst) FROM nodes n "
-            "LEFT JOIN edges e ON e.dst=n.id "
-            "WHERE n.kind='domain' GROUP BY n.id",
+        in_q = (
+            select(Node.label, func.count(Edge.dst))
+            .outerjoin(Edge, Edge.dst == Node.id)
+            .where(Node.kind == "domain")
+            .group_by(Node.id, Node.label)
         )
-        email_count = _count_emails(conn, wanted)
+        _add_degree(session, wanted, degree, out_q)
+        _add_degree(session, wanted, degree, in_q)
+        email_count = _count_emails(session, wanted)
     return degree, email_count
 
 
@@ -242,9 +248,9 @@ def prioritise(
     return [d for _, d in scored]
 
 
-def _delete_email_nodes(conn: sqlite3.Connection, nid: int) -> None:
-    conn.execute("DELETE FROM edges WHERE dst=? OR src=?", (nid, nid))
-    conn.execute("DELETE FROM nodes WHERE id=?", (nid,))
+def _delete_email_nodes(session: Session, nid: int) -> None:
+    session.execute(delete(Edge).where(or_(Edge.dst == nid, Edge.src == nid)))
+    session.execute(delete(Node).where(Node.id == nid))
 
 
 def _noise_only(srcs: list[str]) -> bool:
@@ -254,7 +260,7 @@ def _noise_only(srcs: list[str]) -> bool:
 
 
 def _sweep_row(
-    conn: sqlite3.Connection,
+    session: Session,
     nid: int,
     label: str,
     props_json: str | None,
@@ -266,7 +272,7 @@ def _sweep_row(
     removed = noise = generic = reclassified = 0
     noise_only = _noise_only(srcs)
     if is_junk_email(label) or (noise_only and not on_target(label, seeds)):
-        _delete_email_nodes(conn, nid)
+        _delete_email_nodes(session, nid)
         removed = 1
         if noise_only and not is_junk_email(label):
             noise = 1
@@ -274,43 +280,47 @@ def _sweep_row(
     props = _json.loads(props_json or "{}")
     new_kind = reclassify(label, seeds)
     if new_kind in ("generic", "placeholder"):
-        _delete_email_nodes(conn, nid)
+        _delete_email_nodes(session, nid)
         return removed, noise, 1, reclassified
     if props.get("kind") != new_kind:
         props["kind"] = new_kind
-        conn.execute("UPDATE nodes SET props=? WHERE id=?", (_json.dumps(props), nid))
+        node = session.get(Node, nid)
+        if node is not None:
+            node.props = _json.dumps(props)
         reclassified = 1
     return removed, noise, generic, reclassified
 
 
-def _sweep(
-    conn: sqlite3.Connection, seed_domains: set[str]
-) -> tuple[int, int, int, int]:
+def _sweep(session: Session, seed_domains: set[str]) -> tuple[int, int, int, int]:
     removed_emails = 0
     pruned_noise = 0
     pruned_generic = 0
     reclassified = 0
-    rows = conn.execute(
-        "SELECT id, label, props FROM nodes WHERE kind='email'"
-    ).fetchall()
+    rows = session.execute(
+        select(Node.id, Node.label, Node.props).where(Node.kind == "email")
+    ).all()
+    email_ids = select(Node.id).where(Node.kind == "email")
     sources: dict[int, list[str]] = {}
-    for dst, src in conn.execute(
-        "SELECT dst, source FROM edges WHERE dst IN "
-        "(SELECT id FROM nodes WHERE kind='email')"
-    ).fetchall():
-        sources.setdefault(dst, []).append((src or "").lower())
+    for dst, src in session.execute(
+        select(Edge.dst, Edge.source).where(Edge.dst.in_(email_ids))
+    ).all():
+        sources.setdefault(int(dst), []).append((src or "").lower())
     seeds = {s.lower().removeprefix("www.") for s in seed_domains}
     for nid, label, props_json in rows:
         r, n, g, c = _sweep_row(
-            conn, nid, label, props_json, sources.get(nid, []), seeds
+            session, int(nid), str(label), props_json, sources.get(int(nid), []), seeds
         )
         removed_emails += r
         pruned_noise += n
         pruned_generic += g
         reclassified += c
-    conn.execute(
-        "DELETE FROM nodes WHERE kind='person' AND id NOT IN "
-        "(SELECT src FROM edges WHERE rel='has_email')"
+    session.execute(
+        delete(Node).where(
+            and_(
+                Node.kind == "person",
+                Node.id.notin_(select(Edge.src).where(Edge.rel == "has_email")),
+            )
+        )
     )
     return removed_emails, pruned_noise, pruned_generic, reclassified
 
@@ -335,9 +345,9 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict[st
             "after": before,
             "seed_domains": 0,
         }
-    with graph.locked_connection() as conn:
+    with graph.transaction() as session:
         removed_emails, pruned_noise, pruned_generic, reclassified = _sweep(
-            conn, seed_domains
+            session, seed_domains
         )
     after = graph.stats()
     report = {

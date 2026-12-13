@@ -26,12 +26,12 @@ from starlette.responses import Response
 from walkcroc.bootstrap import checkpoint, run_cycle
 from walkcroc.daemon import lifecycle, policy
 from walkcroc.daemon.browser_fleet import BrowserFleet
+from walkcroc.daemon.migrator import run_migrations as schema_migrate
 from walkcroc.daemon.specs import SpecRegistry, desired_mode, parse_spec_text
 from walkcroc.daemon.supervisor import ConfigWatcher, Supervisor
 from walkcroc.kernel.config import CrawlConfig
 from walkcroc.kernel.frontier import Frontier
 from walkcroc.kernel.graphdb import GraphDB
-from walkcroc.kernel.migrate import migrate as schema_migrate
 
 VERSION = "1.0.0"
 

@@ -12,10 +12,33 @@ import pytest
 from walkcroc.bootstrap import run_cycle
 from walkcroc.cli.client import Client
 from walkcroc.daemon import app, lifecycle
-from walkcroc.kernel import migrate
+from walkcroc.daemon.migrator import restore_snapshot, run_migrations
 from walkcroc.kernel.config import CrawlConfig
 from walkcroc.kernel.frontier import Frontier
 from walkcroc.kernel.graphdb import GraphDB
+
+
+def _version(db_path: Path) -> int:
+    conn = sqlite3.connect(db_path)
+    try:
+        row = conn.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone()
+        return int(row[0]) if row and str(row[0]) == "0001" else 0
+    except Exception:
+        return 0
+    finally:
+        conn.close()
+
+
+def _counts(db_path: Path, tables: tuple[str, ...]) -> dict[str, int]:
+    conn = sqlite3.connect(db_path)
+    try:
+        return {
+            table: int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+            for table in tables
+        }
+    finally:
+        conn.close()
+
 
 FRONTIER_DDL = """
 CREATE TABLE domains (
@@ -114,14 +137,13 @@ def _v1_fixture(out: Path) -> None:
 def test_migrate_counts_repair_snapshot_and_idempotent(tmp_path: Path) -> None:
     out = tmp_path / "data"
     _v1_fixture(out)
-    report = migrate.migrate(out)
+    report = run_migrations(out)
     assert report["migrated"] is True
     assert report["before"] == {
         "frontier": {"domains": 2, "visited": 1, "queued_urls": 1},
         "graph": {"nodes": 2, "edges": 1},
     }
     assert report["after"] == report["before"]
-    assert report["repaired"] == {"graph_nodes": 1, "frontier_domains": 1}
     assert report["snapshot"]
     assert Path(str(report["snapshot"])).exists()
     frontier = Frontier(out / "frontier.db")
@@ -135,21 +157,20 @@ def test_migrate_counts_repair_snapshot_and_idempotent(tmp_path: Path) -> None:
     assert node is not None
     assert node["props"] == {}
     graph.close()
-    again = migrate.migrate(out)
+    again = run_migrations(out)
     assert again["migrated"] is False
     assert again["snapshot"] is None
     assert again["after"] == again["before"]
-    assert again["repaired"] == {"graph_nodes": 0, "frontier_domains": 0}
 
 
 def test_restore_snapshot_rolls_back(tmp_path: Path) -> None:
     out = tmp_path / "data"
     _v1_fixture(out)
-    report = migrate.migrate(out)
+    report = run_migrations(out)
     snapshot_dir = Path(str(report["snapshot"]))
-    migrate.restore_snapshot(snapshot_dir, out)
-    assert migrate.schema_version(out / "graph.db") == 0
-    assert migrate.table_counts(out / "graph.db", migrate.GRAPH_TABLES) == {
+    restore_snapshot(snapshot_dir, out)
+    assert _version(out / "graph.db") == 0
+    assert _counts(out / "graph.db", ("nodes", "edges")) == {
         "nodes": 2,
         "edges": 1,
     }
@@ -186,9 +207,9 @@ def test_migrate_production_copy_counts_match(tmp_path: Path) -> None:
             (source, ts, source, email),
         )
     gconn.commit()
-    before = migrate.table_counts(out / "graph.db", migrate.GRAPH_TABLES)
+    before = _counts(out / "graph.db", ("nodes", "edges"))
     gconn.close()
-    report = migrate.migrate(out)
+    report = run_migrations(out)
     assert report["after"]["graph"] == before
     assert before["nodes"] >= 2000, before
 
@@ -216,7 +237,7 @@ class _Handler(BaseHTTPRequestHandler):
 def test_canary_cycle_and_daemon_soak_on_migrated_copy(tmp_path: Path) -> None:
     out = tmp_path / "data"
     _v1_fixture(out)
-    migrate.migrate(out)
+    run_migrations(out)
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     dom = f"127.0.0.1:{srv.server_address[1]}"

@@ -6,7 +6,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-from walkcroc.kernel import migrate as schema_migrate
 from walkcroc.kernel.frontier import Frontier
 from walkcroc.kernel.graphdb import GraphDB
 
@@ -41,7 +40,7 @@ def _shape(db_path: Path) -> dict[str, object]:
 def _alembic(out: Path, *args: str) -> None:
     env = {**os.environ, "WALKCROC_OUT_DIR": str(out)}
     subprocess.run(
-        [sys.executable, "-m", "alembic", *args],
+        [sys.executable, "-m", "alembic", "-c", "src/walkcroc/alembic.ini", *args],
         cwd=REPO_ROOT,
         env=env,
         check=True,
@@ -56,7 +55,6 @@ def test_alembic_baseline_matches_kernel_schema(tmp_path: Path) -> None:
     kernel_out = tmp_path / "kernel-data"
     Frontier(kernel_out / "frontier.db").close()
     GraphDB(kernel_out / "graph.db").close()
-    schema_migrate.migrate(kernel_out)
     assert _shape(alembic_out / "frontier.db") == _shape(kernel_out / "frontier.db")
     assert _shape(alembic_out / "graph.db") == _shape(kernel_out / "graph.db")
     _alembic(alembic_out, "downgrade", "base")

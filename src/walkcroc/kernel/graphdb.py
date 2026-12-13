@@ -19,13 +19,12 @@ people/companies/repos that no single source listed directly.
 from __future__ import annotations
 
 import json
-import sqlite3
 import threading
 import time
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from sqlalchemy import create_engine, func, insert, select, text
 from sqlalchemy.engine import Engine
@@ -271,15 +270,15 @@ class GraphDB:
         return {"nodes_by_kind": dict(nodes), "edges": edges}
 
     @contextmanager
-    def locked_connection(self) -> Generator[sqlite3.Connection, None, None]:
-        # Compatibility seam for scheduler reorg raw SQL until contract (19).
-        with self._lock:
-            raw = self._engine.raw_connection()
+    def transaction(self) -> Generator[Session, None, None]:
+        with self._lock, Session(self._engine) as session:
             try:
-                yield cast(sqlite3.Connection, raw)
-                raw.commit()
-            finally:
-                raw.close()
+                yield session
+            except Exception:
+                session.rollback()
+                raise
+            else:
+                session.commit()
 
     def close(self) -> None:
         with self._lock:
