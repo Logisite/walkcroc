@@ -1,7 +1,7 @@
 """Graph store: people / companies / domains / repos / accounts / emails.
 
 SQLite-backed node+edge graph (WAL, thread-safe via a lock). Nodes are
-keyed by (type, normalised label) so the same person discovered via
+keyed by (kind, normalised label) so the same person discovered via
 GitHub, npm, and a homepage collapses into one node; edges carry the
 provenance (source URL/API, timestamp) of every relationship claim.
 
@@ -22,10 +22,16 @@ import json
 import sqlite3
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
+
+from sqlalchemy import create_engine, func, insert, select, text
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
+
+from walkcroc.kernel.persistence import Edge, GraphBase, Node
 
 
 def _norm_label(kind: str, label: str) -> str:
@@ -39,38 +45,39 @@ def _norm_label(kind: str, label: str) -> str:
     return lab
 
 
+def _group_sources(
+    emails: list[str],
+    page_by_id: dict[int, str],
+    email_by_id: dict[int, str],
+    edge_rows: Sequence[tuple[Any, ...]],
+) -> dict[str, list[str]]:
+    sources: dict[str, list[str]] = {email: [] for email in emails}
+    for dst, src in edge_rows:
+        email = email_by_id.get(int(dst))
+        page_url = page_by_id.get(int(src))
+        if email is None or page_url is None:
+            continue
+        bucket = sources.setdefault(email, [])
+        if page_url not in bucket:
+            bucket.append(page_url)
+    for bucket in sources.values():
+        bucket.sort()
+    return sources
+
+
 class GraphDB:
     def __init__(self, db_path: Path) -> None:
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._conn = sqlite3.connect(db_path, timeout=30, check_same_thread=False)
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute("PRAGMA synchronous=NORMAL")
-        self._conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS nodes (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                kind TEXT NOT NULL,
-                label TEXT NOT NULL,
-                props TEXT NOT NULL DEFAULT '{}',
-                first_seen REAL NOT NULL,
-                last_seen REAL NOT NULL,
-                UNIQUE(kind, label)
-            );
-            CREATE TABLE IF NOT EXISTS edges (
-                src INTEGER NOT NULL,
-                dst INTEGER NOT NULL,
-                rel TEXT NOT NULL,
-                source TEXT NOT NULL DEFAULT '',
-                ts REAL NOT NULL,
-                UNIQUE(src, dst, rel)
-            );
-            CREATE INDEX IF NOT EXISTS idx_edges_src ON edges(src, rel);
-            CREATE INDEX IF NOT EXISTS idx_edges_dst ON edges(dst, rel);
-            CREATE INDEX IF NOT EXISTS idx_nodes_kind ON nodes(kind);
-            """
+        self._engine: Engine = create_engine(
+            f"sqlite:///{db_path}",
+            connect_args={"timeout": 30, "check_same_thread": False},
         )
-        self._conn.commit()
+        with self._engine.connect() as conn:
+            conn.execute(text("PRAGMA journal_mode=WAL"))
+            conn.execute(text("PRAGMA synchronous=NORMAL"))
+            conn.commit()
+        GraphBase.metadata.create_all(self._engine)
 
     # -- nodes ------------------------------------------------------------
     def upsert_node(
@@ -78,39 +85,50 @@ class GraphDB:
     ) -> int:
         lab = _norm_label(kind, label)
         now = time.time()
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT id, props FROM nodes WHERE kind=? AND label=?", (kind, lab)
-            ).fetchone()
-            if row is None:
-                cur = self._conn.execute(
-                    "INSERT INTO nodes(kind, label, props, first_seen, last_seen) "
-                    "VALUES (?,?,?,?,?)",
-                    (kind, lab, json.dumps(props or {}), now, now),
+        with self._lock, Session(self._engine) as session:
+            node = (
+                session.execute(
+                    select(Node).where(Node.kind == kind, Node.label == lab)
                 )
-                self._conn.commit()
-                return cast(int, cur.lastrowid)
-            node_id, old_props = row
-            merged: dict[str, Any] = {**json.loads(old_props or "{}"), **(props or {})}
-            self._conn.execute(
-                "UPDATE nodes SET props=?, last_seen=? WHERE id=?",
-                (json.dumps(merged), now, node_id),
+                .scalars()
+                .first()
             )
-            self._conn.commit()
-            return int(node_id)
+            if node is None:
+                node = Node(
+                    kind=kind,
+                    label=lab,
+                    props=json.dumps(props or {}),
+                    first_seen=now,
+                    last_seen=now,
+                )
+                session.add(node)
+                session.flush()
+                node_id = int(node.id)
+            else:
+                merged: dict[str, Any] = {
+                    **json.loads(node.props or "{}"),
+                    **(props or {}),
+                }
+                node.props = json.dumps(merged)
+                node.last_seen = now
+                node_id = int(node.id)
+            session.commit()
+            return node_id
 
     def node_id(self, kind: str, label: str) -> int | None:
         lab = _norm_label(kind, label)
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT id FROM nodes WHERE kind=? AND label=?", (kind, lab)
+        with self._lock, Session(self._engine) as session:
+            row = session.execute(
+                select(Node.id).where(Node.kind == kind, Node.label == lab)
             ).fetchone()
         return int(row[0]) if row else None
 
     def node(self, node_id: int) -> dict[str, Any] | None:
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT id, kind, label, props FROM nodes WHERE id=?", (node_id,)
+        with self._lock, Session(self._engine) as session:
+            row = session.execute(
+                select(Node.id, Node.kind, Node.label, Node.props).where(
+                    Node.id == node_id
+                )
             ).fetchone()
         if not row:
             return None
@@ -133,36 +151,39 @@ class GraphDB:
     ) -> tuple[int, int]:
         s = self.upsert_node(src_kind, src_label)
         d = self.upsert_node(dst_kind, dst_label)
-        with self._lock:
-            self._conn.execute(
-                "INSERT OR IGNORE INTO edges(src, dst, rel, source, ts) "
-                "VALUES (?,?,?,?,?)",
-                (s, d, rel, source, time.time()),
+        with self._lock, Session(self._engine) as session:
+            session.execute(
+                insert(Edge)
+                .prefix_with("OR IGNORE")
+                .values(src=s, dst=d, rel=rel, source=source, ts=time.time())
             )
-            self._conn.commit()
+            session.commit()
         return s, d
 
     def neighbors(
         self, node_id: int, rel: str | None = None, direction: str = "out"
     ) -> list[dict[str, Any]]:
         """Neighbour nodes via outgoing (out), incoming (in), or both edges."""
-        q = (
-            "SELECT n.id, n.kind, n.label, n.props, e.rel FROM edges e "
-            "JOIN nodes n ON n.id = e.dst WHERE e.src = ?"
-        )
-        params: list[Any] = [node_id]
-        if rel:
-            q += " AND e.rel = ?"
-            params.append(rel)
         rows: list[tuple[Any, ...]] = []
-        with self._lock:
+        with self._lock, Session(self._engine) as session:
             if direction in ("out", "both"):
-                rows += self._conn.execute(q, params).fetchall()
-            if direction in ("in", "both"):
-                q2 = q.replace("e.src = ?", "e.dst = ?").replace(
-                    "n.id = e.dst", "n.id = e.src"
+                stmt = (
+                    select(Node.id, Node.kind, Node.label, Node.props, Edge.rel)
+                    .join(Node, Node.id == Edge.dst)
+                    .where(Edge.src == node_id)
                 )
-                rows += self._conn.execute(q2, params).fetchall()
+                if rel:
+                    stmt = stmt.where(Edge.rel == rel)
+                rows.extend(session.execute(stmt).all())
+            if direction in ("in", "both"):
+                stmt_in = (
+                    select(Node.id, Node.kind, Node.label, Node.props, Edge.rel)
+                    .join(Node, Node.id == Edge.src)
+                    .where(Edge.dst == node_id)
+                )
+                if rel:
+                    stmt_in = stmt_in.where(Edge.rel == rel)
+                rows.extend(session.execute(stmt_in).all())
         return [
             {
                 "id": r[0],
@@ -178,10 +199,10 @@ class GraphDB:
     def emails_for_domain(self, domain: str) -> list[dict[str, Any]]:
         """Email nodes whose domain part matches (exact or subdomain)."""
         dom = _norm_label("domain", domain)
-        with self._lock:
-            rows = self._conn.execute(
-                "SELECT id, label, props FROM nodes WHERE kind='email'"
-            ).fetchall()
+        with self._lock, Session(self._engine) as session:
+            rows = session.execute(
+                select(Node.id, Node.label, Node.props).where(Node.kind == "email")
+            ).all()
         out: list[dict[str, Any]] = []
         for nid, label, props in rows:
             host = label.partition("@")[2]
@@ -193,24 +214,29 @@ class GraphDB:
 
     def export_emails(self) -> list[dict[str, Any]]:
         """All email nodes grouped with found_on page sources, by email."""
-        with self._lock:
+        with self._lock, Session(self._engine) as session:
             emails = [
-                row[0]
-                for row in self._conn.execute(
-                    "SELECT label FROM nodes WHERE kind='email' ORDER BY label"
-                ).fetchall()
+                str(row[0])
+                for row in session.execute(
+                    select(Node.label).where(Node.kind == "email").order_by(Node.label)
+                ).all()
             ]
-            edges = self._conn.execute(
-                "SELECT e.label, p.label FROM edges x "
-                "JOIN nodes e ON e.id = x.dst AND e.kind = 'email' "
-                "JOIN nodes p ON p.id = x.src AND p.kind = 'page' "
-                "WHERE x.rel = 'found_on' ORDER BY e.label, p.label"
-            ).fetchall()
-        sources: dict[str, list[str]] = {email: [] for email in emails}
-        for email, page_url in edges:
-            bucket = sources.setdefault(str(email), [])
-            if page_url not in bucket:
-                bucket.append(str(page_url))
+            page_by_id = {
+                int(pid): str(label)
+                for pid, label in session.execute(
+                    select(Node.id, Node.label).where(Node.kind == "page")
+                ).all()
+            }
+            email_by_id = {
+                int(row[0]): str(row[1])
+                for row in session.execute(
+                    select(Node.id, Node.label).where(Node.kind == "email")
+                ).all()
+            }
+            edge_rows = session.execute(
+                select(Edge.dst, Edge.src).where(Edge.rel == "found_on")
+            ).all()
+        sources = _group_sources(emails, page_by_id, email_by_id, edge_rows)
         return [{"email": email, "found_on": sources[email]} for email in emails]
 
     def people_for_domain(self, domain: str) -> list[dict[str, Any]]:
@@ -227,27 +253,34 @@ class GraphDB:
     def checkpoint(self) -> None:
         for attempt in range(3):
             try:
-                with self._lock:
-                    self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                with self._lock, self._engine.begin() as conn:
+                    conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
             except Exception:
                 time.sleep(0.1 * (attempt + 1))
             else:
                 return
 
     def stats(self) -> dict[str, Any]:
-        with self._lock:
-            nodes = self._conn.execute(
-                "SELECT kind, COUNT(*) FROM nodes GROUP BY kind"
-            ).fetchall()
-            edges = self._conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0]
+        with self._lock, Session(self._engine) as session:
+            nodes = session.execute(
+                select(Node.kind, func.count()).group_by(Node.kind)
+            ).all()
+            edges = int(
+                session.execute(select(func.count()).select_from(Edge)).scalar_one()
+            )
         return {"nodes_by_kind": dict(nodes), "edges": edges}
 
     @contextmanager
     def locked_connection(self) -> Generator[sqlite3.Connection, None, None]:
+        # Compatibility seam for scheduler reorg raw SQL until contract (19).
         with self._lock:
-            yield self._conn
-            self._conn.commit()
+            raw = self._engine.raw_connection()
+            try:
+                yield cast(sqlite3.Connection, raw)
+                raw.commit()
+            finally:
+                raw.close()
 
     def close(self) -> None:
         with self._lock:
-            self._conn.close()
+            self._engine.dispose()
