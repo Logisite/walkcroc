@@ -8,11 +8,13 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "alembic>=1.20.1",
     "fastapi>=0.168.0",
     "httpx>=0.29.0",
     "protego>=0.7.0",
     "pydantic>=2.14.4",
     "selectolax>=1.0.2",
+    "sqlalchemy>=2.1.10",
     "tqdm>=4.70.1",
     "uvicorn>=0.56.0",
 ]
