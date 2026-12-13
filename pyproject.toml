@@ -70,6 +70,10 @@ select = [
 # log_message signature (parameter named format, untyped varargs).
 "src/walkcroc/daemon/app.py" = ["A002", "ANN401"]
 
+# SQLAlchemy declarative classes declare mapper arguments as plain
+# class attributes by design; the mutable-default rule does not apply.
+"src/walkcroc/kernel/persistence.py" = ["RUF012"]
+
 [tool.basedpyright]
 typeCheckingMode = "strict"
 pythonVersion = "3.12"

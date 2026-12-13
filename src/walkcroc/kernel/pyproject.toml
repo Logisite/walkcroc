@@ -1,0 +1,81 @@
+[project]
+name = "walkcroc"
+version = "1.0.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Logisite", email = "282644406+Logisite@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "alembic>=1.20.1",
+    "fastapi>=0.168.0",
+    "httpx>=0.29.0",
+    "protego>=0.7.0",
+    "pydantic>=2.14.4",
+    "selectolax>=1.0.2",
+    "sqlalchemy>=2.1.10",
+    "tqdm>=4.70.1",
+    "uvicorn>=0.56.0",
+]
+
+[project.scripts]
+walkcroc = "walkcroc.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.12.24,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.40.2",
+    "pytest>=9.2.0",
+    "radon>=6.0.1",
+    "ruff>=0.17.7",
+    "vulture>=2.16",
+    "xenon>=0.9.3",
+]
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "I", "UP", "B", "SIM", "RET", "C4", "A",
+    "PLE", "PLW", "RUF", "S", "PT", "ASYNC",
+    "ANN", "SLF", "TRY", "PERF", "G", "T20", "LOG", "W", "RSE", "EM", "PTH",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests assert by design (S101) and invoke the resolved git binary
+# with fixed argv against local fixture repos (S603).
+# Production code keeps both rules fully enforced.
+"tests/**" = ["S101", "S603"]
+
+# The gate runner prints stage tails and invokes fixed stage argv by design.
+"scripts/gate.py" = ["T20", "S603"]
+
+# Vulture whitelist imports exist only to be referenced by the scan.
+"whitelist.py" = ["F401"]
+
+# Clone mining spawns the resolved git binary with fixed argv, no shell.
+"src/walkcroc/slices/clone_mine/**" = ["S603"]
+
+# Browser pool workers each hold one process-global browser by design;
+# the fork initializer and respawn path are the only writers.
+"src/walkcroc/slices/browser_walk/pool.py" = ["PLW0603"]
+
+# The stdlib handler override must keep BaseHTTPRequestHandler's exact
+# log_message signature (parameter named format, untyped varargs).
+"src/walkcroc/daemon/app.py" = ["A002", "ANN401"]
+
+# SQLAlchemy declarative classes declare mapper arguments as plain
+# class attributes by design; the mutable-default rule does not apply.
+"src/walkcroc/kernel/persistence.py" = ["RUF012"]
+
+[tool.basedpyright]
+typeCheckingMode = "strict"
+pythonVersion = "3.12"
+include = ["src/walkcroc"]
+
