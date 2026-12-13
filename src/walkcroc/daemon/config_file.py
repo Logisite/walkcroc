@@ -1,55 +1,65 @@
-"""Live config file: TOML schema, validation, and change classification."""
+"""Live config file: Pydantic schema, validation, and change classification."""
 
 from __future__ import annotations
 
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from walkcroc.daemon import policy
 from walkcroc.kernel.config import CrawlConfig
 
-# section -> {key: kind} ; kinds: int, float, bool, str
-SCHEMA: dict[str, dict[str, str]] = {
-    "daemon": {"host": "str", "port": "int", "mode": "str"},
-    "crawl": {
-        "max_pages_per_domain": "int",
-        "max_depth": "int",
-        "domain_time_budget": "int",
-        "delay_seconds": "float",
-        "max_domains_per_cycle": "int",
-        "graph_expand_depth": "int",
-    },
-    "clone": {
-        "orgs": "strlist",
-        "max_repos": "int",
-        "github_mode": "str",
-    },
-    "browser": {"browser_workers": "int", "browser_batch_pages": "int"},
-    "toggles": {
-        "http_lane": "bool",
-        "browser_lane": "bool",
-        "clone_lane": "bool",
-        "deepen_pass": "bool",
-        "intel_dns": "bool",
-        "intel_registries": "bool",
-        "intel_hn": "bool",
-        "intel_github": "bool",
-    },
-}
 
-RANGES: dict[str, tuple[float, float]] = {
-    "crawl.max_pages_per_domain": (1, 10_000),
-    "crawl.max_depth": (0, 100),
-    "crawl.domain_time_budget": (1, 86_400),
-    "crawl.delay_seconds": (0, 60),
-    "crawl.max_domains_per_cycle": (1, 10_000),
-    "browser.browser_workers": (1, 16),
-    "daemon.port": (1, 65_535),
-    "crawl.graph_expand_depth": (0, 10),
-    "clone.max_repos": (1, 500),
-}
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class DaemonCfg(_Strict):
+    host: str | None = None
+    port: int | None = Field(default=None, ge=1, le=65_535)
+    mode: Literal["cycle", "reconcile", "auto"] | None = None
+
+
+class CrawlCfg(_Strict):
+    max_pages_per_domain: int | None = Field(default=None, ge=1, le=10_000)
+    max_depth: int | None = Field(default=None, ge=0, le=100)
+    domain_time_budget: int | None = Field(default=None, ge=1, le=86_400)
+    delay_seconds: float | None = Field(default=None, ge=0, le=60)
+    max_domains_per_cycle: int | None = Field(default=None, ge=1, le=10_000)
+    graph_expand_depth: int | None = Field(default=None, ge=0, le=10)
+
+
+class CloneCfg(_Strict):
+    orgs: list[str] | None = None
+    max_repos: int | None = Field(default=None, ge=1, le=500)
+    github_mode: str | None = None
+
+
+class BrowserCfg(_Strict):
+    browser_workers: int | None = Field(default=None, ge=1, le=16)
+    browser_batch_pages: int | None = Field(default=None, ge=1, le=10_000)
+
+
+class TogglesCfg(_Strict):
+    http_lane: bool | None = None
+    browser_lane: bool | None = None
+    clone_lane: bool | None = None
+    deepen_pass: bool | None = None
+    intel_dns: bool | None = None
+    intel_registries: bool | None = None
+    intel_hn: bool | None = None
+    intel_github: bool | None = None
+
+
+class ConfigFile(_Strict):
+    daemon: DaemonCfg | None = None
+    crawl: CrawlCfg | None = None
+    clone: CloneCfg | None = None
+    browser: BrowserCfg | None = None
+    toggles: TogglesCfg | None = None
 
 
 @dataclass
@@ -59,52 +69,12 @@ class Classified:
     errors: list[str] = field(default_factory=list)
 
 
-def _kind_ok(value: object, kind: str) -> bool:
-    if kind == "bool":
-        return isinstance(value, bool)
-    if kind == "int":
-        return isinstance(value, int) and not isinstance(value, bool)
-    if kind == "float":
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
-    if kind == "strlist":
-        if not isinstance(value, list):
-            return False
-        return all(isinstance(v, str) for v in cast(list[object], value))
-    return isinstance(value, str)
-
-
-def _validate_value(dotted: str, value: object, result: Classified) -> bool:
-    kind = SCHEMA[dotted.partition(".")[0]].get(dotted.partition(".")[2])
-    if kind is None:
-        result.errors.append(f"unknown key: {dotted}")
-        return False
-    if not _kind_ok(value, kind):
-        result.errors.append(f"wrong type for {dotted}: expected {kind}")
-        return False
-    bounds = RANGES.get(dotted)
-    numeric = isinstance(value, (int, float)) and not isinstance(value, bool)
-    if (
-        bounds is not None
-        and numeric
-        and not (bounds[0] <= float(cast(Any, value)) <= bounds[1])
-    ):
-        result.errors.append(f"out of range: {dotted}={value}")
-        return False
-    if dotted == "daemon.mode" and value not in ("cycle", "reconcile", "auto"):
-        result.errors.append(f"invalid daemon.mode: {value}")
-        return False
-    return True
-
-
-def _classify_section(section: str, values: dict[str, Any], result: Classified) -> None:
-    for key, value in values.items():
-        dotted = f"{section}.{key}"
-        if not _validate_value(dotted, value, result):
-            continue
-        if dotted in policy.RESTART_REQUIRED_FIELDS:
-            result.restart_required.append(dotted)
-        else:
-            result.applicable[dotted] = value
+def _format_errors(exc: ValidationError) -> list[str]:
+    out: list[str] = []
+    for err in exc.errors():
+        loc = ".".join(str(part) for part in err["loc"])
+        out.append(f"{loc}: {err['msg']}")
+    return out
 
 
 def load_config_file(path: Path) -> Classified:
@@ -114,14 +84,22 @@ def load_config_file(path: Path) -> Classified:
     except Exception as e:
         result.errors.append(f"unreadable config: {type(e).__name__}: {e}")
         return result
-    for section, values in data.items():
-        if section not in SCHEMA:
-            result.errors.append(f"unknown section: {section}")
-            continue
+    try:
+        model = ConfigFile.model_validate(data)
+    except ValidationError as e:
+        result.errors.extend(_format_errors(e))
+        return result
+    dumped: dict[str, Any] = model.model_dump(exclude_none=True)
+    for section, values in dumped.items():
         if not isinstance(values, dict):
-            result.errors.append(f"section is not a table: {section}")
             continue
-        _classify_section(section, cast(dict[str, Any], values), result)
+        section_values = cast(dict[str, Any], values)
+        for key, value in section_values.items():
+            dotted = f"{section}.{key}"
+            if dotted in policy.RESTART_REQUIRED_FIELDS:
+                result.restart_required.append(dotted)
+            else:
+                result.applicable[dotted] = value
     return result
 
 

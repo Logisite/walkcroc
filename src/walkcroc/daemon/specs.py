@@ -9,38 +9,11 @@ import tomllib
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from walkcroc.daemon import lifecycle
-
-KINDS = frozenset({"hunt", "exhaust", "drain", "audit"})
-SELECTORS = frozenset({"pending", "partial", "yielding", "browser_queue"})
-BEHAVIOURS = frozenset(
-    {
-        "http",
-        "browser",
-        "clone",
-        "intel_dns",
-        "intel_registries",
-        "intel_hn",
-        "graphwalk",
-    }
-)
-CAP_KINDS: dict[str, str] = {
-    "max_pages_per_domain": "int",
-    "max_depth": "int",
-    "domain_time_budget": "int",
-    "delay_seconds": "float",
-    "max_domains_per_cycle": "int",
-    "graph_expand_depth": "int",
-    "browser_workers": "int",
-    "browser_batch_pages": "int",
-    "max_repos": "int",
-    "github_mode": "str",
-    "clone_orgs": "strlist",
-    "max_domains_per_iteration": "int",
-}
-SECTIONS = frozenset({"spec", "targets", "behaviours", "caps"})
 
 
 @dataclass
@@ -69,117 +42,114 @@ class Spec:
         }
 
 
-def _kind_ok(value: object, kind: str) -> bool:
-    if kind == "int":
-        return isinstance(value, int) and not isinstance(value, bool)
-    if kind == "float":
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
-    if kind == "strlist":
-        if not isinstance(value, list):
-            return False
-        return all(isinstance(v, str) for v in cast(list[object], value))
-    return isinstance(value, str)
+class SpecSection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = None
+    kind: Literal["hunt", "exhaust", "drain", "audit"] = "hunt"
+    enabled: bool = True
+    priority: int = 0
+    completion: str = "continuous"
+
+    @model_validator(mode="after")
+    def _check_completion(self) -> SpecSection:
+        ok = self.completion in (
+            "continuous",
+            "exhausted",
+        ) or self.completion.startswith("until_emails:")
+        if not ok:
+            msg = f"unknown completion: {self.completion}"
+            raise ValueError(msg)
+        return self
 
 
-def _table(raw: dict[str, Any], key: str, errors: list[str]) -> dict[str, Any]:
-    value = raw.get(key)
-    if value is None:
-        return {}
-    if not isinstance(value, dict):
-        errors.append(f"{key} section is not a table")
-        return {}
-    return cast(dict[str, Any], value)
+class TargetsSection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
-
-def _validate_behaviours(tbl: dict[str, Any], errors: list[str]) -> dict[str, bool]:
-    behaviours: dict[str, bool] = {}
-    for key, value in tbl.items():
-        if key not in BEHAVIOURS:
-            errors.append(f"unknown behaviour: {key}")
-        elif not isinstance(value, bool):
-            errors.append(f"behaviour {key} must be bool")
-        else:
-            behaviours[key] = value
-    return behaviours
-
-
-def _validate_caps(tbl: dict[str, Any], errors: list[str]) -> dict[str, Any]:
-    caps: dict[str, Any] = {}
-    for key, value in tbl.items():
-        kind = CAP_KINDS.get(key)
-        if kind is None:
-            errors.append(f"unknown cap: {key}")
-        elif not _kind_ok(value, kind):
-            errors.append(f"cap {key} must be {kind}")
-        else:
-            caps[key] = value
-    return caps
-
-
-def _spec_header(
-    raw: dict[str, Any], source: str, errors: list[str]
-) -> tuple[str, str, str, bool, int]:
-    spec_tbl = _table(raw, "spec", errors)
-    name = str(spec_tbl.get("name") or Path(source).stem or "unnamed")
-    kind = str(spec_tbl.get("kind") or "hunt")
-    if kind not in KINDS:
-        errors.append(f"unknown kind: {kind}")
-    completion = str(spec_tbl.get("completion") or "continuous")
-    bad_completion = completion not in ("continuous", "exhausted")
-    if bad_completion and not completion.startswith("until_emails:"):
-        errors.append(f"unknown completion: {completion}")
-    priority = spec_tbl.get("priority")
-    return (
-        name,
-        kind,
-        completion,
-        bool(spec_tbl.get("enabled", True)),
-        priority if isinstance(priority, int) else 0,
+    domains: list[str] = Field(default_factory=list)
+    selectors: list[Literal["pending", "partial", "yielding", "browser_queue"]] = Field(
+        default_factory=list
     )
 
 
-def _spec_targets(
-    raw: dict[str, Any], errors: list[str]
-) -> tuple[list[str], list[str]]:
-    targets = _table(raw, "targets", errors)
-    domains_raw: object = targets.get("domains") or []
-    selectors_raw: object = targets.get("selectors") or []
-    if not _kind_ok(domains_raw, "strlist"):
-        errors.append("targets.domains must be a list of strings")
-        domains_raw = []
-    if not _kind_ok(selectors_raw, "strlist"):
-        errors.append("targets.selectors must be a list of strings")
-        selectors_raw = []
-    domains = cast(list[str], domains_raw)
-    selectors = cast(list[str], selectors_raw)
-    errors.extend(
-        f"unknown selector: {sel}" for sel in selectors if sel not in SELECTORS
-    )
-    return domains, selectors
+class BehavioursSection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    http: bool | None = None
+    browser: bool | None = None
+    clone: bool | None = None
+    intel_dns: bool | None = None
+    intel_registries: bool | None = None
+    intel_hn: bool | None = None
+    graphwalk: bool | None = None
 
 
-def _build_spec(raw: dict[str, Any], text: str, source: str, errors: list[str]) -> Spec:
-    errors.extend(
-        f"unknown section: {section}"
-        for section in raw
-        if section not in SECTIONS and section != "schema_version"
+class CapsSection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    max_pages_per_domain: int | None = None
+    max_depth: int | None = None
+    domain_time_budget: int | None = None
+    delay_seconds: float | None = None
+    max_domains_per_cycle: int | None = None
+    graph_expand_depth: int | None = None
+    browser_workers: int | None = None
+    browser_batch_pages: int | None = None
+    max_repos: int | None = None
+    github_mode: str | None = None
+    clone_orgs: list[str] | None = None
+    max_domains_per_iteration: int | None = None
+
+
+class SpecFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: int
+    spec: SpecSection | None = None
+    targets: TargetsSection | None = None
+    behaviours: BehavioursSection | None = None
+    caps: CapsSection | None = None
+
+
+def _format_errors(exc: ValidationError) -> list[str]:
+    out: list[str] = []
+    for err in exc.errors():
+        loc = ".".join(str(part) for part in err["loc"])
+        out.append(f"{loc}: {err['msg']}")
+    return out
+
+
+def _load_model(text: str) -> tuple[SpecFile | None, list[str]]:
+    try:
+        raw = tomllib.loads(text)
+    except Exception as e:
+        return None, [f"unreadable spec: {type(e).__name__}: {e}"]
+    try:
+        model = SpecFile.model_validate(raw)
+    except ValidationError as e:
+        return None, _format_errors(e)
+    if model.schema_version != 1:
+        return None, ["schema_version must be 1"]
+    return model, []
+
+
+def _to_spec(model: SpecFile, text: str, source: str) -> Spec:
+    header = model.spec or SpecSection()
+    targets = model.targets or TargetsSection()
+    behaviours = (
+        model.behaviours.model_dump(exclude_none=True) if model.behaviours else {}
     )
-    if raw.get("schema_version") != 1:
-        errors.append("schema_version must be 1")
-    name, kind, completion, enabled, priority = _spec_header(raw, source, errors)
-    domains, selectors = _spec_targets(raw, errors)
-    behaviours = _validate_behaviours(_table(raw, "behaviours", errors), errors)
-    caps = _validate_caps(_table(raw, "caps", errors), errors)
+    caps = model.caps.model_dump(exclude_none=True) if model.caps else {}
     digest = hashlib.sha256(text.encode()).hexdigest()[:12]
     return Spec(
-        name=name,
-        kind=kind,
-        enabled=enabled,
-        priority=priority,
-        completion=completion,
-        domains=domains,
-        selectors=selectors,
-        behaviours=behaviours,
+        name=header.name or Path(source).stem or "unnamed",
+        kind=header.kind,
+        enabled=header.enabled,
+        priority=header.priority,
+        completion=header.completion,
+        domains=targets.domains,
+        selectors=[str(s) for s in targets.selectors],
+        behaviours=cast(dict[str, bool], behaviours),
         caps=caps,
         content_hash=digest,
         source=source,
@@ -187,15 +157,10 @@ def _build_spec(raw: dict[str, Any], text: str, source: str, errors: list[str]) 
 
 
 def parse_spec_text(text: str, source: str = "") -> tuple[Spec | None, list[str]]:
-    errors: list[str] = []
-    try:
-        raw = tomllib.loads(text)
-    except Exception as e:
-        return None, [f"unreadable spec: {type(e).__name__}: {e}"]
-    spec = _build_spec(raw, text, source, errors)
-    if errors:
+    model, errors = _load_model(text)
+    if model is None:
         return None, errors
-    return spec, []
+    return _to_spec(model, text, source), []
 
 
 def desired_mode(config_path: Path, desired_dir: Path, override: str = "auto") -> str:
