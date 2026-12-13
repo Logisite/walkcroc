@@ -30,11 +30,17 @@ def _version(db_path: Path) -> int:
 
 
 def _counts(db_path: Path, tables: tuple[str, ...]) -> dict[str, int]:
+    queries = {
+        "domains": "SELECT COUNT(*) FROM domains",
+        "visited": "SELECT COUNT(*) FROM visited",
+        "queued_urls": "SELECT COUNT(*) FROM queued_urls",
+        "nodes": "SELECT COUNT(*) FROM nodes",
+        "edges": "SELECT COUNT(*) FROM edges",
+    }
     conn = sqlite3.connect(db_path)
     try:
         return {
-            table: int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
-            for table in tables
+            table: int(conn.execute(queries[table]).fetchone()[0]) for table in tables
         }
     finally:
         conn.close()
