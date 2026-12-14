@@ -15,6 +15,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from walkcroc.daemon import lifecycle
 
+try:
+    from watchfiles import watch as _watch_files
+except Exception:  # pragma: no cover
+    _watch_files = None  # type: ignore[assignment]
+
 
 @dataclass
 class Spec:
@@ -211,22 +216,22 @@ class SpecRegistry:
             self._thread.join(timeout=timeout)
             self._thread = None
 
-    def reload(self) -> None:
+    def reload(self, stable_ok: bool = False) -> None:
         if not self.dir.exists():
             return
         for path in sorted(self.dir.glob("*.toml")):
             mtime = path.stat().st_mtime
             if self._mtimes.get(path) == mtime:
                 continue
-            self._load_one(path, mtime)
+            self._load_one(path, mtime, stable_ok)
 
-    def _load_one(self, path: Path, mtime: float) -> None:
+    def _load_one(self, path: Path, mtime: float, stable_ok: bool = False) -> None:
         now = time.time()
         pending = self._pending.get(path)
         if pending is None or pending[0] != mtime:
             self._pending[path] = (mtime, now)
             return
-        if now - pending[1] < 1.0:
+        if now - pending[1] < 1.0 and not stable_ok:
             return
         self._mtimes[path] = mtime
         spec, errors = parse_spec_text(
@@ -243,9 +248,23 @@ class SpecRegistry:
             self._specs[spec.name] = spec
 
     def _loop(self) -> None:
-        while not self.stop.wait(0.5):
+        if _watch_files is None:
+            while not self.stop.wait(0.5):
+                with suppress(Exception):
+                    self.reload()
+            return
+        batches = _watch_files(
+            str(self.dir),
+            debounce=1000,
+            step=200,
+            recursive=False,
+            yield_on_timeout=True,
+        )
+        for _changes in batches:
+            if self.stop.is_set():
+                break
             with suppress(Exception):
-                self.reload()
+                self.reload(stable_ok=True)
 
 
 SAMPLE_SPEC = """schema_version = 1

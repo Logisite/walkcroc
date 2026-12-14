@@ -13,6 +13,11 @@ from pathlib import Path
 from typing import Any
 
 from walkcroc.daemon import lifecycle
+
+try:
+    from watchfiles import watch as _watch_files
+except Exception:  # pragma: no cover
+    _watch_files = None  # type: ignore[assignment]
 from walkcroc.daemon.config_file import apply_to_config, load_config_file
 from walkcroc.kernel.config import CrawlConfig
 
@@ -160,6 +165,16 @@ class ConfigWatcher:
         }
 
     def _loop(self) -> None:
-        while not self.stop.wait(self.interval):
+        if _watch_files is None:
+            while not self.stop.wait(self.interval):
+                with suppress(Exception):
+                    self.poll_once()
+            return
+        batches = _watch_files(
+            str(self.path), debounce=300, step=200, yield_on_timeout=True
+        )
+        for _changes in batches:
+            if self.stop.is_set():
+                break
             with suppress(Exception):
                 self.poll_once()
