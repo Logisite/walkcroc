@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 
 from walkcroc.daemon import lifecycle
+from walkcroc.slices.browser_walk.render import BrowserLike
 
 Task = tuple[str, ...]
 WorkerFn = Callable[[Task], list[dict[str, Any]]]
@@ -33,7 +34,7 @@ def _close_fds(fds: tuple[int, ...]) -> None:
 
 
 def _run_browser_task(
-    browser: Any,
+    browser: BrowserLike,
     task: tuple[Any, ...],
     proxy_url: str | None,
     seed: int,
