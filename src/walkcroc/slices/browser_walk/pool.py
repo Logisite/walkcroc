@@ -14,6 +14,7 @@ from walkcroc.slices.browser_walk.render import BrowserLike
 
 _browser: Any = None
 _browser_cm: Any = None
+_proxy_url: str | None = None
 
 
 class BrowserCM(Protocol):
@@ -25,18 +26,24 @@ class BrowserCM(Protocol):
         raise NotImplementedError
 
 
-def open_browser() -> BrowserCM:
+def open_browser(proxy_url: str | None = None) -> BrowserCM:
     sync_api: Any = importlib.import_module("camoufox.sync_api")
     camoufox: Any = sync_api.Camoufox
-    return cast(
-        BrowserCM,
-        camoufox(headless=True, humanize=True, os="linux", locale="en-US"),
-    )
+    kwargs: dict[str, Any] = {
+        "headless": True,
+        "humanize": True,
+        "os": "linux",
+        "locale": "en-US",
+    }
+    if proxy_url:
+        kwargs["proxy"] = {"server": proxy_url}
+    return cast(BrowserCM, camoufox(**kwargs))
 
 
-def init_browser_worker() -> None:
-    global _browser, _browser_cm
-    _browser_cm = open_browser()
+def init_browser_worker(proxy_url: str | None = None) -> None:
+    global _browser, _browser_cm, _proxy_url
+    _proxy_url = proxy_url
+    _browser_cm = open_browser(proxy_url)
     _browser = _browser_cm.__enter__()
 
 
@@ -85,5 +92,7 @@ def pool_deep(task: tuple[str, int, int, str | None]) -> list[dict[str, Any]]:
     return recs
 
 
-def browser_pool(n: int) -> Pool:
-    return mp.get_context("fork").Pool(processes=n, initializer=init_browser_worker)
+def browser_pool(n: int, proxy_url: str | None = None) -> Pool:
+    return mp.get_context("fork").Pool(
+        processes=n, initializer=init_browser_worker, initargs=(proxy_url,)
+    )

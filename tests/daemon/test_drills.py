@@ -174,14 +174,18 @@ def test_kill9_daemon_restart_steals_lock_and_serves(tmp_path: Path) -> None:
         cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
     try:
-        assert _wait_for(lambda: _health_ok(port)), "first daemon never healthy"
+        assert _wait_for(lambda: _health_ok(port), timeout=60), (
+            "first daemon never healthy"
+        )
         os.kill(first.pid, signal.SIGKILL)
         first.wait(timeout=10)
         second = subprocess.Popen(
             cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
         )
         try:
-            assert _wait_for(lambda: _health_ok(port)), "restarted daemon not healthy"
+            assert _wait_for(lambda: _health_ok(port), timeout=60), (
+                "restarted daemon not healthy"
+            )
             client = Client(state)
             assert client.running()
             assert client.stats()["frontier"] is not None

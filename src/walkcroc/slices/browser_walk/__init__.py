@@ -9,9 +9,36 @@ from collections.abc import Callable, Iterator, Sequence
 from typing import Any, TextIO, cast
 
 from walkcroc.kernel.context import SliceContext, SliceResult
+from walkcroc.kernel.proxyguard import has_healthy_proxy
 from walkcroc.slices.browser_walk.deep import deep_walk
 from walkcroc.slices.browser_walk.pool import browser_pool, open_browser, pool_deep
 from walkcroc.slices.browser_walk.queue import merge_queue, select_targets
+
+
+def _proxy_blocked(ctx: SliceContext) -> bool:
+    endpoints = list(getattr(ctx.config, "proxy_endpoints", []) or [])
+    return bool(endpoints) and not has_healthy_proxy(endpoints)
+
+
+def _seq_proxy_url(ctx: SliceContext) -> str | None:
+    endpoints = list(getattr(ctx.config, "proxy_endpoints", []) or [])
+    for entry in endpoints:
+        url = entry.get("url")
+        if url:
+            return str(url)
+    return None
+
+
+def _proxy_failed_urls(
+    targets: list[dict[str, Any]], per_target: list[list[dict[str, Any]]]
+) -> set[str]:
+    failed: set[str] = set()
+    for target, recs in zip(targets, per_target, strict=False):
+        if recs and all(
+            str(r.get("error") or "").startswith("proxy_unavailable") for r in recs
+        ):
+            failed.add(str(target.get("url", "")))
+    return failed
 
 
 def _available() -> bool:
@@ -82,7 +109,7 @@ def _drain_sequential(
 ) -> tuple[list[list[dict[str, Any]]], set[str]]:
     per_target: list[list[dict[str, Any]]] = []
     processed: set[str] = set()
-    cm = open_browser()
+    cm = open_browser(_seq_proxy_url(ctx))
     browser = cm.__enter__()
     try:
         for t in targets:
@@ -120,7 +147,7 @@ def _pool_map_or_none(
             ctx.log_failure(lane, "", f"fleet failed: {type(e).__name__}: {e}")
             return None
     try:
-        with browser_pool(min(workers, len(tasks))) as pool:
+        with browser_pool(min(workers, len(tasks)), _seq_proxy_url(ctx)) as pool:
             async_res = pool.map_async(pool_deep, tasks)
             while not async_res.ready():
                 if ctx.stop.is_set():
@@ -175,7 +202,11 @@ def _drain(
     if not targets:
         ctx.frontier.rewrite_browser_queue(merge_queue(lines, set()))
         return
+    if _proxy_blocked(ctx):
+        result.skipped += len(targets)
+        return
     per_target, processed = _run_drain_targets(ctx, targets)
+    processed = processed - _proxy_failed_urls(targets, per_target)
     with (ctx.out_dir / "browser_results.jsonl").open("a") as fh:
         for recs in per_target:
             _account_recs(ctx, result, recs, "browser", fh)
@@ -194,7 +225,7 @@ def _run_deep_domains(
         if pooled is not None:
             return pooled
     per_domain: list[list[dict[str, Any]]] = []
-    cm = open_browser()
+    cm = open_browser(_seq_proxy_url(ctx))
     browser = cm.__enter__()
     try:
         for domain in domains:
@@ -219,6 +250,8 @@ def _deep(
     ctx: SliceContext, result: SliceResult, domains: list[str] | None = None
 ) -> None:
     domains = list(ctx.deep_domains) if domains is None else list(domains)
+    if _proxy_blocked(ctx):
+        return
     if not domains:
         return
     max_pages = int(getattr(ctx.config, "deep_max_pages", 15) or 15)

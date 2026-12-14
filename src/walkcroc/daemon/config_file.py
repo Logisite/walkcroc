@@ -54,12 +54,22 @@ class TogglesCfg(_Strict):
     intel_github: bool | None = None
 
 
+class ProxyEndpoint(_Strict):
+    alias: str
+    url: str
+
+
+class ProxyCfg(_Strict):
+    endpoints: list[ProxyEndpoint] | None = None
+
+
 class ConfigFile(_Strict):
     daemon: DaemonCfg | None = None
     crawl: CrawlCfg | None = None
     clone: CloneCfg | None = None
     browser: BrowserCfg | None = None
     toggles: TogglesCfg | None = None
+    proxy: ProxyCfg | None = None
 
 
 @dataclass
@@ -110,6 +120,8 @@ def apply_to_config(cfg: CrawlConfig, applicable: dict[str, Any]) -> dict[str, A
         _section, _sep, key = dotted.partition(".")
         if dotted == "clone.orgs":
             key = "clone_orgs"
+        if dotted == "proxy.endpoints":
+            key = "proxy_endpoints"
         old = getattr(cfg, key, None)
         if old != value:
             setattr(cfg, key, value)

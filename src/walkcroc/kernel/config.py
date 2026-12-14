@@ -87,6 +87,7 @@ class CrawlConfig:
     )
     browser_batch_pages: int = 20  # queued pages per browser quantum
     min_free_mb: int = 500  # disk guard: pause cycles below this free space
+    proxy_endpoints: list[dict[str, str]] = field(default_factory=list)
     deepen_pass: bool = (
         True  # second, deeper HTTP pass over domains that yielded emails
     )

@@ -39,12 +39,13 @@ def _real_worker_loop(
     target: _Target,
     shutdown: MpEvent,
     close_fds: tuple[int, ...] = (),
+    proxy_url: str | None = None,
 ) -> None:
     _close_fds(close_fds)
     from walkcroc.slices.browser_walk.pool import open_browser, pool_deep
 
     del pool_deep
-    cm = open_browser()
+    cm = open_browser(proxy_url)
     browser = cm.__enter__()
     from walkcroc.slices.browser_walk.deep import deep_walk
 
@@ -58,6 +59,28 @@ def _real_worker_loop(
             continue
         batch_id, seq, task = item
         domain, max_pages, budget, start_url = task
+        if proxy_url:
+            from walkcroc.kernel.proxyguard import probe_endpoint
+
+            if not probe_endpoint(proxy_url, timeout=1.0):
+                result_q.put(
+                    (
+                        batch_id,
+                        seq,
+                        index,
+                        [
+                            {
+                                "domain": domain,
+                                "url": start_url or f"https://{domain}/",
+                                "attempts": 0,
+                                "errors": ["proxy_unavailable"],
+                                "error": "proxy_unavailable",
+                                "emails": [],
+                            }
+                        ],
+                    )
+                )
+                continue
         try:
             recs = deep_walk(browser, domain, max_pages, budget, None, start_url)
         except Exception as e:
@@ -122,12 +145,24 @@ class BrowserFleet:
         self._unavailable = False
         self._fast_failures: dict[int, int] = {}
         self._close_fds: tuple[int, ...] = ()
+        self._proxies: list[dict[str, str]] = []
         self._counted_dead: dict[int, int] = {}
         self._last_result_at: dict[int, float] = {}
         self._inflight = False
         self._recycle_seq = 0
         self.heartbeat_timeout = heartbeat_timeout
         self._next_respawn: dict[int, float] = {}
+
+    def set_proxies(self, endpoints: list[dict[str, str]]) -> None:
+        self._proxies = list(endpoints)
+
+    def proxy_stats(self) -> dict[str, Any]:
+        from walkcroc.kernel.proxyguard import healthy_aliases
+
+        return {
+            "configured": len(self._proxies),
+            "healthy": healthy_aliases(self._proxies) if self._proxies else [],
+        }
 
     def set_close_fds(self, fds: list[int]) -> None:
         self._close_fds = tuple(fds)
@@ -140,6 +175,10 @@ class BrowserFleet:
         self._monitor.start()
 
     def _spawn(self, index: int) -> None:
+        proxy_url = None
+        if self._proxies:
+            entry = self._proxies[index % len(self._proxies)]
+            proxy_url = entry.get("url") or None
         if self._worker_fn is None:
             proc = self._ctx.Process(
                 target=_real_worker_loop,
@@ -150,6 +189,7 @@ class BrowserFleet:
                     self._target,
                     self._shutdown,
                     self._close_fds,
+                    proxy_url,
                 ),
                 daemon=True,
             )
@@ -197,6 +237,7 @@ class BrowserFleet:
             "target": int(self._target.value),
             "alive": self.alive_count(),
             "unavailable": self._unavailable,
+            "proxies": self.proxy_stats(),
         }
 
     def alive_count(self) -> int:
@@ -218,6 +259,11 @@ class BrowserFleet:
     ) -> list[list[dict[str, Any]]] | None:
         if self._unavailable or not tasks:
             return None
+        if self._proxies:
+            from walkcroc.kernel.proxyguard import has_healthy_proxy
+
+            if not has_healthy_proxy(self._proxies):
+                return None
         batch_id = uuid.uuid4().hex
         for seq, task in enumerate(tasks):
             self._task_q.put((batch_id, seq, task))
