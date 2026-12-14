@@ -99,3 +99,35 @@ def test_stuck_worker_recycled_and_batch_abandoned(tmp_path: Path) -> None:
         assert _wait_for(lambda: fleet.alive_count() == 1)
     finally:
         fleet.shutdown(timeout=5)
+
+
+def test_humanise_scrolls_and_dwell_within_ranges() -> None:
+    import random
+
+    from walkcroc.slices.browser_walk.visit import _humanise
+
+    class FakePage:
+        def __init__(self) -> None:
+            self.evaluated: list[str] = []
+            self.waits: list[int] = []
+
+        def evaluate(self, expr: str) -> None:
+            self.evaluated.append(expr)
+
+        def wait_for_timeout(self, ms: int) -> None:
+            self.waits.append(ms)
+
+    page = FakePage()
+    _humanise(page, random.Random(42))  # type: ignore[arg-type]
+    assert 1 <= len(page.evaluated) <= 3
+    assert all(e.startswith("window.scrollBy(0, ") for e in page.evaluated)
+    assert all(200 <= w <= 700 for w in page.waits)
+
+
+def test_retryable_excludes_timeout_and_proxy_only() -> None:
+    from walkcroc.slices.browser_walk import _all_retryable
+
+    assert _all_retryable([{"error": "Timeout 30000ms exceeded"}])
+    assert _all_retryable([{"error": "proxy_unavailable"}])
+    assert not _all_retryable([{"error": "proxy_unavailable"}, {"emails": []}])
+    assert not _all_retryable([])

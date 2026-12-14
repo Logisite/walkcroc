@@ -75,14 +75,18 @@ def _error_rec(domain: str, e: Exception) -> dict[str, Any]:
 def pool_deep(task: tuple[str, int, int, str | None]) -> list[dict[str, Any]]:
     domain, max_pages, budget, start_url = task
     try:
-        recs = deep_walk(_browser, domain, max_pages, budget, None, start_url)
+        recs = deep_walk(
+            _browser, domain, max_pages, budget, None, start_url, seed=os.getpid()
+        )
     except Exception as e:
         recs = [_error_rec(domain, e)]
     if _closed(recs):
         reset_browser()
         respawned = False
         with suppress(Exception):
-            recs = deep_walk(_browser, domain, max_pages, budget, None, start_url)
+            recs = deep_walk(
+                _browser, domain, max_pages, budget, None, start_url, seed=os.getpid()
+            )
             respawned = True
         if respawned:
             for rec in recs:

@@ -40,6 +40,7 @@ def _real_worker_loop(
     shutdown: MpEvent,
     close_fds: tuple[int, ...] = (),
     proxy_url: str | None = None,
+    seed: int = 0,
 ) -> None:
     _close_fds(close_fds)
     from walkcroc.slices.browser_walk.pool import open_browser, pool_deep
@@ -82,7 +83,9 @@ def _real_worker_loop(
                 )
                 continue
         try:
-            recs = deep_walk(browser, domain, max_pages, budget, None, start_url)
+            recs = deep_walk(
+                browser, domain, max_pages, budget, None, start_url, seed=seed
+            )
         except Exception as e:
             recs = [
                 {
@@ -107,7 +110,9 @@ def _fake_worker_loop(
     shutdown: MpEvent,
     worker_fn: WorkerFn,
     close_fds: tuple[int, ...] = (),
+    seed: int = 0,
 ) -> None:
+    del seed
     _close_fds(close_fds)
     while not shutdown.is_set():
         if index >= int(target.value):
@@ -146,6 +151,7 @@ class BrowserFleet:
         self._fast_failures: dict[int, int] = {}
         self._close_fds: tuple[int, ...] = ()
         self._proxies: list[dict[str, str]] = []
+        self._generations: dict[int, int] = {}
         self._counted_dead: dict[int, int] = {}
         self._last_result_at: dict[int, float] = {}
         self._inflight = False
@@ -175,6 +181,9 @@ class BrowserFleet:
         self._monitor.start()
 
     def _spawn(self, index: int) -> None:
+        generation = self._generations.get(index, 0) + 1
+        self._generations[index] = generation
+        seed = index * 100_000 + generation
         proxy_url = None
         if self._proxies:
             entry = self._proxies[index % len(self._proxies)]
@@ -190,6 +199,7 @@ class BrowserFleet:
                     self._shutdown,
                     self._close_fds,
                     proxy_url,
+                    seed,
                 ),
                 daemon=True,
             )
@@ -204,6 +214,7 @@ class BrowserFleet:
                     self._shutdown,
                     self._worker_fn,
                     self._close_fds,
+                    seed,
                 ),
                 daemon=True,
             )

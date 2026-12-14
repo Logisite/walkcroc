@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import random
 import time
 from collections.abc import Callable
 from typing import Any
@@ -47,6 +49,7 @@ def _step(
     dom_host: str,
     seen: set[str],
     queue: list[str],
+    rng: random.Random,
 ) -> dict[str, Any]:
     rec: dict[str, Any] = {
         "domain": domain,
@@ -55,7 +58,7 @@ def _step(
         "attempts": 0,
         "errors": [],
     }
-    links = visit_page(ctx, url, rec)
+    links = visit_page(ctx, url, rec, rng)
     rec["ts"] = time.time()
     if rec.get("errors") and "emails" not in rec:
         rec["error"] = rec["errors"][-1]
@@ -72,7 +75,9 @@ def deep_walk(
     budget_seconds: int,
     stop_fn: Callable[[], bool] | None = None,
     start_url: str | None = None,
+    seed: int | None = None,
 ) -> list[dict[str, Any]]:
+    rng = random.Random(seed if seed is not None else os.getpid())
     recs: list[dict[str, Any]] = []
     dom_host = domain.split(":")[0].lower()
     dstart = time.time()
@@ -87,7 +92,7 @@ def deep_walk(
             if url is None:
                 break
             seen.add(url)
-            recs.append(_step(ctx, url, domain, dom_host, seen, queue))
+            recs.append(_step(ctx, url, domain, dom_host, seen, queue, rng))
     finally:
         ctx.close()
     return recs

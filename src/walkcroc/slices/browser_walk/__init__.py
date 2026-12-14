@@ -29,14 +29,23 @@ def _seq_proxy_url(ctx: SliceContext) -> str | None:
     return None
 
 
+def _all_retryable(recs: list[dict[str, Any]]) -> bool:
+    if not recs:
+        return False
+    for rec in recs:
+        err = str(rec.get("error") or "")
+        if err.startswith("proxy_unavailable") or "Timeout" in err:
+            continue
+        return False
+    return True
+
+
 def _proxy_failed_urls(
     targets: list[dict[str, Any]], per_target: list[list[dict[str, Any]]]
 ) -> set[str]:
     failed: set[str] = set()
     for target, recs in zip(targets, per_target, strict=False):
-        if recs and all(
-            str(r.get("error") or "").startswith("proxy_unavailable") for r in recs
-        ):
+        if _all_retryable(recs):
             failed.add(str(target.get("url", "")))
     return failed
 
@@ -116,7 +125,6 @@ def _drain_sequential(
             if ctx.stop.is_set():
                 break
             url = str(t.get("url", ""))
-            processed.add(url)
             try:
                 recs = deep_walk(
                     browser,
@@ -128,6 +136,8 @@ def _drain_sequential(
                 )
             except Exception as e:
                 recs = [_error_rec(str(t.get("domain", "")), url, e)]
+            if not _all_retryable(recs):
+                processed.add(url)
             per_target.append(recs)
     finally:
         cm.__exit__(None, None, None)

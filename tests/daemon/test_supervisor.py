@@ -115,7 +115,7 @@ def test_browser_respawn_retried_once_and_recorded(
 
     calls = {"deep": 0, "reset": 0}
 
-    def fake_deep(*args: object) -> list[dict[str, object]]:
+    def fake_deep(*args: object, **kwargs: object) -> list[dict[str, object]]:
         calls["deep"] += 1
         if calls["deep"] == 1:
             return [
