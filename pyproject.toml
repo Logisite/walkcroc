@@ -74,6 +74,11 @@ select = [
 # class attributes by design; the mutable-default rule does not apply.
 "src/walkcroc/kernel/persistence.py" = ["RUF012"]
 
+# Browser behaviour jitter uses random.Random for pacing only;
+# it never makes security decisions.
+"src/walkcroc/slices/browser_walk/visit.py" = ["S311"]
+"src/walkcroc/slices/browser_walk/deep.py" = ["S311"]
+
 [tool.basedpyright]
 typeCheckingMode = "strict"
 pythonVersion = "3.12"

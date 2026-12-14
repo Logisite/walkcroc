@@ -118,8 +118,9 @@ def test_humanise_scrolls_and_dwell_within_ranges() -> None:
             self.waits.append(ms)
 
     page = FakePage()
-    _humanise(page, random.Random(42))  # type: ignore[arg-type]
-    assert 1 <= len(page.evaluated) <= 3
+    _humanise(page, random.Random(42))
+    assert len(page.evaluated) >= 1
+    assert len(page.evaluated) <= 3
     assert all(e.startswith("window.scrollBy(0, ") for e in page.evaluated)
     assert all(200 <= w <= 700 for w in page.waits)
 
