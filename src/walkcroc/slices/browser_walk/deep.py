@@ -6,6 +6,7 @@ import os
 import random
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -50,6 +51,7 @@ def _step(
     seen: set[str],
     queue: list[str],
     rng: random.Random,
+    capture_dir: Path | None = None,
 ) -> dict[str, Any]:
     rec: dict[str, Any] = {
         "domain": domain,
@@ -58,7 +60,7 @@ def _step(
         "attempts": 0,
         "errors": [],
     }
-    links = visit_page(ctx, url, rec, rng)
+    links = visit_page(ctx, url, rec, rng, capture_dir)
     rec["ts"] = time.time()
     if rec.get("errors") and "emails" not in rec:
         rec["error"] = rec["errors"][-1]
@@ -76,6 +78,7 @@ def deep_walk(
     stop_fn: Callable[[], bool] | None = None,
     start_url: str | None = None,
     seed: int | None = None,
+    capture_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
     rng = random.Random(seed if seed is not None else os.getpid())
     recs: list[dict[str, Any]] = []
@@ -92,7 +95,9 @@ def deep_walk(
             if url is None:
                 break
             seen.add(url)
-            recs.append(_step(ctx, url, domain, dom_host, seen, queue, rng))
+            recs.append(
+                _step(ctx, url, domain, dom_host, seen, queue, rng, capture_dir)
+            )
     finally:
         ctx.close()
     return recs

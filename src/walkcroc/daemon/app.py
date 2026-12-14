@@ -497,6 +497,7 @@ def _start_fleet(
         return None
     fleet = BrowserFleet(cfg.browser_workers, event_log=_event_log(state_path))
     fleet.set_proxies(list(getattr(cfg, "proxy_endpoints", []) or []))
+    fleet.set_profiles(list(getattr(cfg, "browser_profiles", []) or []))
     fleet.start()
     supervisor.on_shutdown(fleet.shutdown)
     return fleet

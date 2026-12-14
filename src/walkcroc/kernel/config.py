@@ -16,6 +16,7 @@ import contextlib
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 PROJECT_ROOT = Path(os.environ.get("INTERNSHIP_ROOT", "/root/projects/internship"))
 DEFAULT_OUT_DIR = PROJECT_ROOT / "leads" / "crawl-output"
@@ -88,6 +89,8 @@ class CrawlConfig:
     browser_batch_pages: int = 20  # queued pages per browser quantum
     min_free_mb: int = 500  # disk guard: pause cycles below this free space
     proxy_endpoints: list[dict[str, str]] = field(default_factory=list)
+    browser_profiles: list[dict[str, Any]] = field(default_factory=list)
+    capture_on_failure: bool = False
     deepen_pass: bool = (
         True  # second, deeper HTTP pass over domains that yielded emails
     )

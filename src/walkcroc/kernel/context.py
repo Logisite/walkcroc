@@ -20,7 +20,7 @@ from walkcroc.kernel.scheduler import is_junk_email, reclassify
 class BrowserFleetPort(Protocol):
     def map_tasks(
         self,
-        tasks: Sequence[tuple[str, int, int, str | None]],
+        tasks: Sequence[tuple[Any, ...]],
         stop: threading.Event,
     ) -> list[list[dict[str, Any]]] | None: ...
 

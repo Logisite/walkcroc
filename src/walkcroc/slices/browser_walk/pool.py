@@ -7,6 +7,7 @@ import multiprocessing as mp
 import os
 from contextlib import suppress
 from multiprocessing.pool import Pool
+from pathlib import Path
 from typing import Any, Protocol, cast
 
 from walkcroc.slices.browser_walk.deep import deep_walk
@@ -26,9 +27,9 @@ class BrowserCM(Protocol):
         raise NotImplementedError
 
 
-def open_browser(proxy_url: str | None = None) -> BrowserCM:
-    sync_api: Any = importlib.import_module("camoufox.sync_api")
-    camoufox: Any = sync_api.Camoufox
+def _browser_kwargs(
+    proxy_url: str | None = None, profile: dict[str, Any] | None = None
+) -> dict[str, Any]:
     kwargs: dict[str, Any] = {
         "headless": True,
         "humanize": True,
@@ -37,7 +38,23 @@ def open_browser(proxy_url: str | None = None) -> BrowserCM:
     }
     if proxy_url:
         kwargs["proxy"] = {"server": proxy_url}
-    return cast(BrowserCM, camoufox(**kwargs))
+    if profile:
+        width = profile.get("viewport_w")
+        height = profile.get("viewport_h")
+        if isinstance(width, int) and isinstance(height, int):
+            kwargs["viewport"] = {"width": width, "height": height}
+        locale = profile.get("locale")
+        if isinstance(locale, str) and locale:
+            kwargs["locale"] = locale
+    return kwargs
+
+
+def open_browser(
+    proxy_url: str | None = None, profile: dict[str, Any] | None = None
+) -> BrowserCM:
+    sync_api: Any = importlib.import_module("camoufox.sync_api")
+    camoufox: Any = sync_api.Camoufox
+    return cast(BrowserCM, camoufox(**_browser_kwargs(proxy_url, profile)))
 
 
 def init_browser_worker(proxy_url: str | None = None) -> None:
@@ -72,11 +89,23 @@ def _error_rec(domain: str, e: Exception) -> dict[str, Any]:
     }
 
 
-def pool_deep(task: tuple[str, int, int, str | None]) -> list[dict[str, Any]]:
-    domain, max_pages, budget, start_url = task
+def pool_deep(task: tuple[str, ...]) -> list[dict[str, Any]]:
+    domain = str(task[0])
+    max_pages = int(task[1])
+    budget = int(task[2])
+    start_url = task[3] or None
+    capture = task[4] if len(task) > 4 else None
+    capture_dir = Path(capture) if capture else None
     try:
         recs = deep_walk(
-            _browser, domain, max_pages, budget, None, start_url, seed=os.getpid()
+            _browser,
+            domain,
+            max_pages,
+            budget,
+            None,
+            start_url,
+            seed=os.getpid(),
+            capture_dir=capture_dir,
         )
     except Exception as e:
         recs = [_error_rec(domain, e)]
@@ -85,7 +114,14 @@ def pool_deep(task: tuple[str, int, int, str | None]) -> list[dict[str, Any]]:
         respawned = False
         with suppress(Exception):
             recs = deep_walk(
-                _browser, domain, max_pages, budget, None, start_url, seed=os.getpid()
+                _browser,
+                domain,
+                max_pages,
+                budget,
+                None,
+                start_url,
+                seed=os.getpid(),
+                capture_dir=capture_dir,
             )
             respawned = True
         if respawned:

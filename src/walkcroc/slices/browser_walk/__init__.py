@@ -6,6 +6,7 @@ import importlib.util
 import json
 import time
 from collections.abc import Callable, Iterator, Sequence
+from pathlib import Path
 from typing import Any, TextIO, cast
 
 from walkcroc.kernel.context import SliceContext, SliceResult
@@ -48,6 +49,22 @@ def _proxy_failed_urls(
         if _all_retryable(recs):
             failed.add(str(target.get("url", "")))
     return failed
+
+
+def _capture_dir(ctx: SliceContext) -> Path | None:
+    if getattr(ctx.config, "capture_on_failure", False):
+        return ctx.out_dir / "captures"
+    return None
+
+
+def _seq_profile(ctx: SliceContext) -> dict[str, Any] | None:
+    profiles = list(getattr(ctx.config, "browser_profiles", []) or [])
+    return profiles[0] if profiles else None
+
+
+def _capture_str(ctx: SliceContext) -> str:
+    found = _capture_dir(ctx)
+    return str(found) if found is not None else ""
 
 
 def _available() -> bool:
@@ -118,7 +135,7 @@ def _drain_sequential(
 ) -> tuple[list[list[dict[str, Any]]], set[str]]:
     per_target: list[list[dict[str, Any]]] = []
     processed: set[str] = set()
-    cm = open_browser(_seq_proxy_url(ctx))
+    cm = open_browser(_seq_proxy_url(ctx), _seq_profile(ctx))
     browser = cm.__enter__()
     try:
         for t in targets:
@@ -133,6 +150,7 @@ def _drain_sequential(
                     90,
                     ctx.stop.is_set,
                     url or None,
+                    capture_dir=_capture_dir(ctx),
                 )
             except Exception as e:
                 recs = [_error_rec(str(t.get("domain", "")), url, e)]
@@ -146,7 +164,7 @@ def _drain_sequential(
 
 def _pool_map_or_none(
     ctx: SliceContext,
-    tasks: Sequence[tuple[str, int, int, str | None]],
+    tasks: Sequence[tuple[Any, ...]],
     workers: int,
     lane: str,
 ) -> list[list[dict[str, Any]]] | None:
@@ -230,12 +248,13 @@ def _run_deep_domains(
 ) -> list[list[dict[str, Any]]]:
     workers = _workers(ctx)
     if workers > 1 and len(domains) > 1 and not ctx.stop.is_set():
-        tasks = [(d, max_pages, budget, None) for d in domains]
+        cap = _capture_str(ctx)
+        tasks = [(d, max_pages, budget, None, cap) for d in domains]
         pooled = _pool_map_or_none(ctx, tasks, workers, "deep")
         if pooled is not None:
             return pooled
     per_domain: list[list[dict[str, Any]]] = []
-    cm = open_browser(_seq_proxy_url(ctx))
+    cm = open_browser(_seq_proxy_url(ctx), _seq_profile(ctx))
     browser = cm.__enter__()
     try:
         for domain in domains:
@@ -243,7 +262,15 @@ def _run_deep_domains(
                 break
             try:
                 per_domain.append(
-                    deep_walk(browser, domain, max_pages, budget, ctx.stop.is_set, None)
+                    deep_walk(
+                        browser,
+                        domain,
+                        max_pages,
+                        budget,
+                        ctx.stop.is_set,
+                        None,
+                        capture_dir=_capture_dir(ctx),
+                    )
                 )
             except Exception as e:
                 rec = _error_rec(domain, f"https://{domain}/", e)

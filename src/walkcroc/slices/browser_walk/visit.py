@@ -5,8 +5,10 @@ from __future__ import annotations
 import random
 import re
 from contextlib import suppress
+from pathlib import Path
 from typing import Any, cast
 
+from walkcroc.kernel.frontier import url_hash
 from walkcroc.slices.browser_walk.render import ContextLike, PageLike, page_emails
 
 _START_RE = re.compile(
@@ -23,8 +25,22 @@ def _humanise(page: PageLike, rng: random.Random) -> None:
         page.wait_for_timeout(rng.randint(200, 700))
 
 
+def _capture(page: PageLike, capture_dir: Path, url: str) -> None:
+    with suppress(Exception):
+        capture_dir.mkdir(parents=True, exist_ok=True)
+        name = url_hash(url)
+        page.screenshot(str(capture_dir / f"{name}.png"))
+        (capture_dir / f"{name}.html").write_text(
+            page.content(), encoding="utf-8", errors="ignore"
+        )
+
+
 def visit_page(
-    ctx: ContextLike, url: str, rec: dict[str, Any], rng: random.Random | None = None
+    ctx: ContextLike,
+    url: str,
+    rec: dict[str, Any],
+    rng: random.Random | None = None,
+    capture_dir: Path | None = None,
 ) -> list[str]:
     behaviour = rng or random.Random()
     errors = cast(list[str], rec.setdefault("errors", []))
@@ -57,6 +73,8 @@ def visit_page(
             return [x for x in links if isinstance(x, str)]
         except Exception as e:
             errors.append(str(e)[:200])
+            if capture_dir is not None:
+                _capture(page, capture_dir, url)
         finally:
             with suppress(Exception):
                 page.close()

@@ -41,6 +41,16 @@ class CloneCfg(_Strict):
 class BrowserCfg(_Strict):
     browser_workers: int | None = Field(default=None, ge=1, le=16)
     browser_batch_pages: int | None = Field(default=None, ge=1, le=10_000)
+    capture_on_failure: bool | None = None
+
+
+class ProfileCfg(_Strict):
+    name: str
+    seed: int | None = None
+    viewport_w: int | None = Field(default=None, ge=200, le=4000)
+    viewport_h: int | None = Field(default=None, ge=200, le=4000)
+    locale: str | None = None
+    proxy_alias: str | None = None
 
 
 class TogglesCfg(_Strict):
@@ -70,6 +80,7 @@ class ConfigFile(_Strict):
     browser: BrowserCfg | None = None
     toggles: TogglesCfg | None = None
     proxy: ProxyCfg | None = None
+    profiles: list[ProfileCfg] | None = None
 
 
 @dataclass
@@ -101,6 +112,9 @@ def load_config_file(path: Path) -> Classified:
         return result
     dumped: dict[str, Any] = model.model_dump(exclude_none=True)
     for section, values in dumped.items():
+        if section == "profiles":
+            result.applicable["profiles.profiles"] = values
+            continue
         if not isinstance(values, dict):
             continue
         section_values = cast(dict[str, Any], values)
@@ -122,6 +136,8 @@ def apply_to_config(cfg: CrawlConfig, applicable: dict[str, Any]) -> dict[str, A
             key = "clone_orgs"
         if dotted == "proxy.endpoints":
             key = "proxy_endpoints"
+        if dotted == "profiles.profiles":
+            key = "browser_profiles"
         old = getattr(cfg, key, None)
         if old != value:
             setattr(cfg, key, value)

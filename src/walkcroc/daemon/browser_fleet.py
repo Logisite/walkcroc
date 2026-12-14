@@ -16,7 +16,7 @@ from typing import Any, Protocol, cast
 
 from walkcroc.daemon import lifecycle
 
-Task = tuple[str, int, int, str | None]
+Task = tuple[str, ...]
 WorkerFn = Callable[[Task], list[dict[str, Any]]]
 
 
@@ -32,6 +32,57 @@ def _close_fds(fds: tuple[int, ...]) -> None:
             os.close(fd)
 
 
+def _run_browser_task(
+    browser: Any,
+    task: tuple[Any, ...],
+    proxy_url: str | None,
+    seed: int,
+) -> list[dict[str, Any]]:
+    from walkcroc.slices.browser_walk.deep import deep_walk
+
+    items = list(task)
+    domain = str(items[0])
+    capture = items[4] if len(items) > 4 else None
+    capture_dir = Path(capture) if capture else None
+    start_url = items[3] if isinstance(items[3], str) else None
+    if proxy_url:
+        from walkcroc.kernel.proxyguard import probe_endpoint
+
+        if not probe_endpoint(proxy_url, timeout=1.0):
+            return [
+                {
+                    "domain": domain,
+                    "url": start_url or f"https://{domain}/",
+                    "attempts": 0,
+                    "errors": ["proxy_unavailable"],
+                    "error": "proxy_unavailable",
+                    "emails": [],
+                }
+            ]
+    try:
+        return deep_walk(
+            browser,
+            domain,
+            int(items[1]),
+            int(items[2]),
+            None,
+            start_url,
+            seed=seed,
+            capture_dir=capture_dir,
+        )
+    except Exception as e:
+        return [
+            {
+                "domain": domain,
+                "url": start_url or f"https://{domain}/",
+                "attempts": 2,
+                "errors": [str(e)[:200]],
+                "error": str(e)[:200],
+                "emails": [],
+            }
+        ]
+
+
 def _real_worker_loop(
     index: int,
     task_q: Queue[Any],
@@ -41,15 +92,13 @@ def _real_worker_loop(
     close_fds: tuple[int, ...] = (),
     proxy_url: str | None = None,
     seed: int = 0,
+    profile: dict[str, Any] | None = None,
 ) -> None:
     _close_fds(close_fds)
-    from walkcroc.slices.browser_walk.pool import open_browser, pool_deep
+    from walkcroc.slices.browser_walk.pool import open_browser
 
-    del pool_deep
-    cm = open_browser(proxy_url)
+    cm = open_browser(proxy_url, profile)
     browser = cm.__enter__()
-    from walkcroc.slices.browser_walk.deep import deep_walk
-
     while not shutdown.is_set():
         if index >= int(target.value):
             break
@@ -59,44 +108,7 @@ def _real_worker_loop(
         if item is None:
             continue
         batch_id, seq, task = item
-        domain, max_pages, budget, start_url = task
-        if proxy_url:
-            from walkcroc.kernel.proxyguard import probe_endpoint
-
-            if not probe_endpoint(proxy_url, timeout=1.0):
-                result_q.put(
-                    (
-                        batch_id,
-                        seq,
-                        index,
-                        [
-                            {
-                                "domain": domain,
-                                "url": start_url or f"https://{domain}/",
-                                "attempts": 0,
-                                "errors": ["proxy_unavailable"],
-                                "error": "proxy_unavailable",
-                                "emails": [],
-                            }
-                        ],
-                    )
-                )
-                continue
-        try:
-            recs = deep_walk(
-                browser, domain, max_pages, budget, None, start_url, seed=seed
-            )
-        except Exception as e:
-            recs = [
-                {
-                    "domain": domain,
-                    "url": f"https://{domain}/",
-                    "attempts": 2,
-                    "errors": [str(e)[:200]],
-                    "error": str(e)[:200],
-                    "emails": [],
-                }
-            ]
+        recs = _run_browser_task(browser, task, proxy_url, seed)
         result_q.put((batch_id, seq, index, recs))
     with suppress(Exception):
         cm.__exit__(None, None, None)
@@ -111,8 +123,9 @@ def _fake_worker_loop(
     worker_fn: WorkerFn,
     close_fds: tuple[int, ...] = (),
     seed: int = 0,
+    profile: dict[str, Any] | None = None,
 ) -> None:
-    del seed
+    del seed, profile
     _close_fds(close_fds)
     while not shutdown.is_set():
         if index >= int(target.value):
@@ -151,6 +164,7 @@ class BrowserFleet:
         self._fast_failures: dict[int, int] = {}
         self._close_fds: tuple[int, ...] = ()
         self._proxies: list[dict[str, str]] = []
+        self._profiles: list[dict[str, Any]] = []
         self._generations: dict[int, int] = {}
         self._counted_dead: dict[int, int] = {}
         self._last_result_at: dict[int, float] = {}
@@ -158,6 +172,9 @@ class BrowserFleet:
         self._recycle_seq = 0
         self.heartbeat_timeout = heartbeat_timeout
         self._next_respawn: dict[int, float] = {}
+
+    def set_profiles(self, profiles: list[dict[str, Any]]) -> None:
+        self._profiles = list(profiles)
 
     def set_proxies(self, endpoints: list[dict[str, str]]) -> None:
         self._proxies = list(endpoints)
@@ -183,7 +200,14 @@ class BrowserFleet:
     def _spawn(self, index: int) -> None:
         generation = self._generations.get(index, 0) + 1
         self._generations[index] = generation
-        seed = index * 100_000 + generation
+        profile = (
+            self._profiles[index % len(self._profiles)] if self._profiles else None
+        )
+        prof_seed = profile.get("seed") if profile else None
+        if isinstance(prof_seed, int):
+            seed = prof_seed * 1000 + generation
+        else:
+            seed = index * 100_000 + generation
         proxy_url = None
         if self._proxies:
             entry = self._proxies[index % len(self._proxies)]
@@ -200,6 +224,7 @@ class BrowserFleet:
                     self._close_fds,
                     proxy_url,
                     seed,
+                    profile,
                 ),
                 daemon=True,
             )
@@ -215,6 +240,9 @@ class BrowserFleet:
                     self._worker_fn,
                     self._close_fds,
                     seed,
+                    self._profiles[index % len(self._profiles)]
+                    if self._profiles
+                    else None,
                 ),
                 daemon=True,
             )

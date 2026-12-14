@@ -30,6 +30,13 @@ class PageLike(Protocol):
     def goto(self, url: str, wait_until: str = ..., timeout: float = ...) -> object:
         raise NotImplementedError
 
+    def screenshot(self, path: str) -> None:
+        del path
+        raise NotImplementedError
+
+    def content(self) -> str:
+        raise NotImplementedError
+
     def close(self) -> None:
         raise NotImplementedError
 
