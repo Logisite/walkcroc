@@ -48,10 +48,11 @@ select = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-# Tests assert by design (S101) and invoke the resolved git binary
-# with fixed argv against local fixture repos (S603).
-# Production code keeps both rules fully enforced.
-"tests/**" = ["S101", "S603"]
+# Tests assert by design (S101), invoke the resolved git binary
+# with fixed argv against local fixture repos (S603), and seed
+# random generators deterministically for fixture pacing (S311).
+# Production code keeps all three rules fully enforced.
+"tests/**" = ["S101", "S603", "S311"]
 
 # The gate runner prints stage tails and invokes fixed stage argv by design.
 "scripts/gate.py" = ["T20", "S603"]

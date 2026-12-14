@@ -54,7 +54,9 @@ def test_terminate_all_kills_grandchildren(tmp_path: Path) -> None:
         [sys.executable, "-c", code], start_new_session=True, text=True
     )
     try:
-        assert _wait_for(pid_file.exists), "grandchild pid never written"
+        assert _wait_for(
+            lambda: pid_file.exists() and pid_file.read_text().strip().isdigit()
+        ), "grandchild pid never written"
         grandchild = int(pid_file.read_text().strip())
         sup = supervisor.Supervisor(threading.Event())
         sup.register(proc)
