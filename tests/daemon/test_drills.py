@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -83,12 +84,16 @@ def test_orphan_process_group_reaped(tmp_path: Path) -> None:
     assert int(stat[3]) == 1, stat
     reaped = lifecycle.reap_orphans()
     assert orphan in reaped
-    assert _wait_for(
-        lambda: (
-            not Path(f"/proc/{orphan}/stat").exists()
-            or Path(f"/proc/{orphan}/stat").read_text().split()[2] == "Z"
-        )
-    )
+
+    def _gone() -> bool:
+        stat_path = Path(f"/proc/{orphan}/stat")
+        if not stat_path.exists():
+            return True
+        with suppress(Exception):
+            return stat_path.read_text().split()[2] == "Z"
+        return False
+
+    assert _wait_for(_gone)
 
 
 class _Handler(BaseHTTPRequestHandler):

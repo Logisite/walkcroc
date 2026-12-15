@@ -91,6 +91,7 @@ class CrawlConfig:
     proxy_endpoints: list[dict[str, str]] = field(default_factory=list)
     browser_profiles: list[dict[str, Any]] = field(default_factory=list)
     capture_on_failure: bool = False
+    http_transport: str = "httpx"
     deepen_pass: bool = (
         True  # second, deeper HTTP pass over domains that yielded emails
     )

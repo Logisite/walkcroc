@@ -18,9 +18,14 @@ import threading
 import time
 import zlib
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 import httpx
+
+try:
+    from curl_cffi import requests as _curl_requests
+except Exception:  # pragma: no cover
+    _curl_requests = None  # type: ignore[assignment]
 
 from walkcroc.kernel.config import CrawlConfig
 
@@ -101,7 +106,52 @@ class Fetcher:
                 break
         return bytes(body), truncated
 
+    def _curl_session(self) -> object:
+        session: Any = getattr(_local, "curl_session", None)
+        if session is None and _curl_requests is not None:
+            session = cast(Any, _curl_requests.Session(impersonate="chrome"))
+            _local.curl_session = session
+        return session
+
+    def _fetch_curl(self, url: str) -> FetchResult | None:
+        session_obj = self._curl_session()
+        if session_obj is None:
+            return None
+        session = cast(Any, session_obj)
+        try:
+            resp = session.get(
+                url, timeout=self.cfg.timeout_seconds, allow_redirects=True
+            )
+        except Exception as e:
+            log.info("FALLBACK curl_cffi failed %s exc=%s", url, type(e).__name__)
+            return None
+        body = bytes(resp.content)
+        truncated = len(body) > self.cfg.max_bytes
+        if truncated:
+            body = body[: self.cfg.max_bytes]
+        status = int(resp.status_code)
+        return FetchResult(
+            url=url,
+            ok=200 <= status < 300,
+            status=status,
+            final_url=str(resp.url),
+            content_type=str(resp.headers.get("Content-Type", "")),
+            text=body.decode("utf-8", "ignore")
+            if (200 <= status < 300 or status == 404)
+            else "",
+            truncated=truncated,
+            attempts=1,
+            headers=dict(resp.headers),
+        )
+
     def fetch(self, url: str) -> FetchResult:
+        if getattr(self.cfg, "http_transport", "httpx") == "curl_cffi":
+            curled = self._fetch_curl(url)
+            if curled is not None:
+                return curled
+        return self._fetch_httpx(url)
+
+    def _fetch_httpx(self, url: str) -> FetchResult:
         res = FetchResult(url=url)
         client = self._client()
         last_exc: Exception | None = None

@@ -104,6 +104,7 @@ class CapsSection(BaseModel):
     github_mode: str | None = None
     clone_orgs: list[str] | None = None
     max_domains_per_iteration: int | None = None
+    http_transport: Literal["httpx", "curl_cffi"] | None = None
 
 
 class SpecFile(BaseModel):
