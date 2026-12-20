@@ -49,6 +49,10 @@ class InstanceLock:
             self._fh.close()
             self._fh = None
 
+    def fileno(self) -> int | None:
+        """The locked file descriptor, for children that must not inherit it."""
+        return self._fh.fileno() if self._fh is not None else None
+
     @staticmethod
     def _read_pid(fh: TextIO) -> int:
         with suppress(OSError, ValueError):

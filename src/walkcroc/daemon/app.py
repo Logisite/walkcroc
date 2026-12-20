@@ -716,6 +716,7 @@ def _launch(
     stop: threading.Event,
     registry: SpecRegistry | None,
     mode: str,
+    lock_fd: int | None = None,
 ) -> tuple[
     DaemonHTTPServer, ConfigWatcher, Supervisor, BrowserFleet | None, threading.Event
 ]:
@@ -738,7 +739,10 @@ def _launch(
         out, state_path, host, port, token, stop, fleet, mode, registry
     )
     if fleet is not None:
-        fleet.set_close_fds([server.socket.fileno()])
+        inherited = [server.socket.fileno()]
+        if lock_fd is not None:
+            inherited.append(lock_fd)
+        fleet.set_close_fds(inherited)
     lifecycle.append_event(
         _event_log(state_path),
         "daemon.ready",
@@ -773,6 +777,7 @@ def _serve_main(
     seeds: tuple[str, ...],
     cfg: CrawlConfig,
     mode: str,
+    lock_fd: int | None = None,
 ) -> int:
     reaped = lifecycle.reap_orphans()
     if reaped:
@@ -799,7 +804,7 @@ def _serve_main(
     if registry is not None:
         registry.start()
     server, watcher, supervisor, fleet, stop = _launch(
-        cfg, out, state_path, host, port, stop, registry, resolved_mode
+        cfg, out, state_path, host, port, stop, registry, resolved_mode, lock_fd
     )
     _serve_loop(
         server,
@@ -829,10 +834,18 @@ def serve(
     out = Path(out_dir) if out_dir else _default_out_dir()
     state_path = Path(state_dir) if state_dir else _default_state_dir()
     try:
-        with lifecycle.InstanceLock(state_path):
+        with lifecycle.InstanceLock(state_path) as lock:
             cfg = config or CrawlConfig(out_dir=out, http_lane=True)
             return _serve_main(
-                out, state_path, host, port, cycle_sleep, tuple(seeds), cfg, mode
+                out,
+                state_path,
+                host,
+                port,
+                cycle_sleep,
+                tuple(seeds),
+                cfg,
+                mode,
+                lock.fileno(),
             )
     except lifecycle.AlreadyRunning as e:
         sys.stderr.write(f"daemon already running (pid {e.pid})\n")
