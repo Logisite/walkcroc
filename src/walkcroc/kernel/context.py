@@ -13,8 +13,8 @@ from typing import Any, Protocol
 
 from walkcroc.kernel.config import CrawlConfig
 from walkcroc.kernel.frontier import Frontier
-from walkcroc.kernel.graphdb import GraphDB
-from walkcroc.kernel.scheduler import is_junk_email, reclassify
+from walkcroc.kernel.graph import GraphDB
+from walkcroc.kernel.scheduling import is_junk_email, reclassify
 
 
 class BrowserFleetPort(Protocol):
@@ -60,13 +60,29 @@ class SliceContext:
         email = email.lower()
         if is_junk_email(email):
             return False
-        if reclassify(email, self.seeds) in ("generic", "placeholder"):
+        kind = reclassify(email, self.seeds)
+        if kind in ("generic", "placeholder"):
             return False
+        email_props = {"kind": kind}
         if person:
             self.graph.add_edge(
-                person_kind, person, "has_email", "email", email, source_url
+                person_kind,
+                person,
+                "has_email",
+                "email",
+                email,
+                source_url,
+                dst_props=email_props,
             )
-        self.graph.add_edge("page", source_url, "found_on", "email", email, source_url)
+        self.graph.add_edge(
+            "page",
+            source_url,
+            "found_on",
+            "email",
+            email,
+            source_url,
+            dst_props=email_props,
+        )
         return True
 
     def log_failure(

@@ -9,9 +9,12 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
+    "camoucat>=0.5.12",
     "curl-cffi>=0.17.1",
+    "duckdb>=2.0.1",
     "fastapi>=0.168.0",
     "httpx>=0.29.0",
+    "networkx>=3.7",
     "protego>=0.7.0",
     "pydantic>=2.14.4",
     "selectolax>=1.0.2",
@@ -65,6 +68,10 @@ select = [
 # Clone mining spawns the resolved git binary with fixed argv, no shell.
 "src/walkcroc/slices/clone_mine/**" = ["S603"]
 
+# The supervisor is the one adapter that owns process spawning; argv is
+# composed from fixed internal builders (interpreter, module, verb).
+"src/walkcroc/daemon/supervisor.py" = ["S603"]
+
 # Browser pool workers each hold one process-global browser by design;
 # the fork initializer and respawn path are the only writers.
 "src/walkcroc/slices/browser_walk/pool.py" = ["PLW0603"]
@@ -75,7 +82,8 @@ select = [
 
 # SQLAlchemy declarative classes declare mapper arguments as plain
 # class attributes by design; the mutable-default rule does not apply.
-"src/walkcroc/kernel/persistence.py" = ["RUF012"]
+"src/walkcroc/kernel/graph/models.py" = ["RUF012"]
+"src/walkcroc/kernel/frontier/models.py" = ["RUF012"]
 
 # Browser behaviour jitter uses random.Random for pacing only;
 # it never makes security decisions.

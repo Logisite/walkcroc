@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from walkcroc.kernel.context import SliceContext, SliceResult
-from walkcroc.kernel.graphdb import GraphDB
+from walkcroc.kernel.graph import GraphDB
 
 
 def _seed_frontier(

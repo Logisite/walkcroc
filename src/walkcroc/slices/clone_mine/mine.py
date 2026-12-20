@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from walkcroc.kernel.context import SliceContext, SliceResult
-from walkcroc.kernel.scheduler import on_target
+from walkcroc.kernel.scheduling import on_target
 from walkcroc.slices.clone_mine.commits import git_log_authors
 from walkcroc.slices.clone_mine.headers import git_header_grep
 

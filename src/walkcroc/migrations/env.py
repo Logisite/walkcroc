@@ -9,7 +9,8 @@ from pathlib import Path
 from alembic import context
 from sqlalchemy import create_engine
 
-from walkcroc.kernel.persistence import FrontierBase, GraphBase
+from walkcroc.kernel.frontier.models import FrontierBase
+from walkcroc.kernel.graph.models import GraphBase
 
 config = context.config
 if config.config_file_name is not None:

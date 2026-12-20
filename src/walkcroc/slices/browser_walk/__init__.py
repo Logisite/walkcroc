@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -10,10 +9,25 @@ from pathlib import Path
 from typing import Any, TextIO, cast
 
 from walkcroc.kernel.context import SliceContext, SliceResult
-from walkcroc.kernel.proxyguard import has_healthy_proxy
+from walkcroc.kernel.fetch.proxyguard import has_healthy_proxy
 from walkcroc.slices.browser_walk.deep import deep_walk
 from walkcroc.slices.browser_walk.pool import browser_pool, open_browser, pool_deep
 from walkcroc.slices.browser_walk.queue import merge_queue, select_targets
+from walkcroc.slices.browser_walk.render import BrowserLike
+
+__all__ = [
+    "BrowserLike",
+    "browser_pool",
+    "browser_ready",
+    "collect",
+    "deep_walk",
+    "fetch_browser_module",
+    "merge_queue",
+    "open_browser",
+    "pool_deep",
+    "quanta",
+    "select_targets",
+]
 
 
 def _proxy_blocked(ctx: SliceContext) -> bool:
@@ -67,8 +81,22 @@ def _capture_str(ctx: SliceContext) -> str:
     return str(found) if found is not None else ""
 
 
+def browser_ready() -> bool:
+    """True when a launcher is installed and its paired browser binary is."""
+    from walkcroc.slices.browser_walk import engine
+
+    return engine.package_available() and engine.browser_present()
+
+
+def fetch_browser_module() -> str | None:
+    """Module whose CLI installs the paired browser, or None."""
+    from walkcroc.slices.browser_walk import engine
+
+    return engine.fetch_module()
+
+
 def _available() -> bool:
-    return importlib.util.find_spec("camoufox") is not None
+    return browser_ready()
 
 
 def _error_rec(domain: str, url: str, e: Exception) -> dict[str, Any]:

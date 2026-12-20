@@ -21,7 +21,7 @@ from sqlalchemy import create_engine, delete, func, insert, select, text, update
 from sqlalchemy.engine import CursorResult, Engine
 from sqlalchemy.orm import Session
 
-from walkcroc.kernel.persistence import Domain, FrontierBase, QueuedUrl, Visited
+from walkcroc.kernel.frontier.models import Domain, FrontierBase, QueuedUrl, Visited
 
 
 def url_hash(url: str) -> str:

@@ -8,7 +8,6 @@ and deepen finds. No deployed-package paths are involved. The
 browser render leg runs only where Camoufox is installed.
 """
 
-import importlib.util
 import json
 import tempfile
 import threading
@@ -20,7 +19,7 @@ import pytest
 from walkcroc.bootstrap import build_context, run_cycle
 from walkcroc.kernel.config import CrawlConfig
 from walkcroc.kernel.frontier import Frontier
-from walkcroc.kernel.graphdb import GraphDB
+from walkcroc.kernel.graph import GraphDB
 from walkcroc.slices.registry import run_slices
 
 PAGES = {
@@ -144,11 +143,11 @@ def test_deepen_finds_depth_email() -> None:
         srv.shutdown()
 
 
-def test_browser_leg_when_camoufox_present(tmp_path: Path) -> None:
-    if importlib.util.find_spec("camoufox") is None or (
-        importlib.util.find_spec("camoufox.sync_api") is None
-    ):
-        pytest.skip("camoufox not installed in this environment")
+def test_browser_leg_when_camoucat_present(tmp_path: Path) -> None:
+    from walkcroc.slices.browser_walk import browser_ready
+
+    if not browser_ready():
+        pytest.skip("camoucat launcher or paired browser not installed here")
     srv, port = _site()
     dom = f"127.0.0.1:{port}"
     try:

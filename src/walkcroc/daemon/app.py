@@ -31,7 +31,14 @@ from walkcroc.daemon.specs import SpecRegistry, desired_mode, parse_spec_text
 from walkcroc.daemon.supervisor import ConfigWatcher, Supervisor
 from walkcroc.kernel.config import CrawlConfig
 from walkcroc.kernel.frontier import Frontier
-from walkcroc.kernel.graphdb import GraphDB
+from walkcroc.kernel.graph import GraphDB
+from walkcroc.kernel.graph.analysis import (
+    communities as graph_communities,
+)
+from walkcroc.kernel.graph.analysis import (
+    personalized_pagerank,
+)
+from walkcroc.kernel.graph.analysis import shortest_path as graph_shortest_path
 
 VERSION = "1.0.0"
 
@@ -335,6 +342,72 @@ def create_app(state: DaemonState) -> FastAPI:
         require_auth(request)
         return _emails_payload(state, domain, min(1000, limit), max(0, offset))
 
+    @app.get("/api/neighbors")
+    def neighbors(
+        request: Request,
+        label: str = "",
+        kind: str | None = None,
+        hops: int = 1,
+    ) -> JSONResponse:
+        require_auth(request)
+        graph = state.graph or GraphDB(state.out_dir / "graph.db")
+        if not label:
+            return JSONResponse(
+                status_code=404, content={"error": "not_found", "label": label}
+            )
+        if hops and hops > 1:
+            found_hops = graph.multi_hop_neighbors(label, kind or None, hops, 200)
+            if found_hops is None:
+                return JSONResponse(
+                    status_code=404, content={"error": "not_found", "label": label}
+                )
+            return JSONResponse(status_code=200, content=found_hops)
+        found = graph.neighborhood(label, kind or None)
+        if found is None:
+            return JSONResponse(
+                status_code=404, content={"error": "not_found", "label": label}
+            )
+        return JSONResponse(status_code=200, content=found)
+
+    @app.get("/api/graph/pagerank")
+    def graph_pagerank(
+        request: Request, label: str = "", kind: str | None = None, top: int = 20
+    ) -> JSONResponse:
+        require_auth(request)
+        graph = state.graph or GraphDB(state.out_dir / "graph.db")
+        found = personalized_pagerank(graph, label, kind or None, max(1, min(200, top)))
+        if found is None:
+            return JSONResponse(
+                status_code=404, content={"error": "not_found", "label": label}
+            )
+        return JSONResponse(status_code=200, content=found)
+
+    @app.get("/api/graph/communities")
+    def graph_communities_ep(request: Request, limit: int = 20) -> dict[str, Any]:
+        require_auth(request)
+        graph = state.graph or GraphDB(state.out_dir / "graph.db")
+        return graph_communities(graph, max(1, min(200, limit)))
+
+    @app.get("/api/graph/path")
+    def graph_path_ep(
+        request: Request,
+        from_label: str = "",
+        to_label: str = "",
+        from_kind: str | None = None,
+        to_kind: str | None = None,
+    ) -> JSONResponse:
+        require_auth(request)
+        graph = state.graph or GraphDB(state.out_dir / "graph.db")
+        found = graph_shortest_path(
+            graph, from_label, to_label, from_kind or None, to_kind or None
+        )
+        if found is None:
+            return JSONResponse(
+                status_code=404,
+                content={"error": "not_found", "from": from_label, "to": to_label},
+            )
+        return JSONResponse(status_code=200, content=found)
+
     @app.get("/api/tree")
     def tree(request: Request, domain: str = "") -> dict[str, Any]:
         require_auth(request)
@@ -490,11 +563,42 @@ def _final_checkpoint(out: Path, cfg: CrawlConfig) -> None:
             graph.close()
 
 
+def _provision_browser(state_path: Path, supervisor: Supervisor) -> None:
+    """Fetch the paired browser when missing (the host this daemon runs on)."""
+    from walkcroc.slices.browser_walk import browser_ready, fetch_browser_module
+
+    if browser_ready():
+        return
+    module = fetch_browser_module()
+    if module is None:
+        lifecycle.append_event(_event_log(state_path), "browser.package_missing", {})
+        return
+    try:
+        rc = supervisor.run(
+            [sys.executable, "-m", module, "fetch"],
+            timeout=900,
+        )
+    except OSError as e:
+        lifecycle.append_event(
+            _event_log(state_path),
+            "browser.provision_failed",
+            {"error": str(e)[:300]},
+        )
+        return
+    lifecycle.append_event(
+        _event_log(state_path),
+        "browser.provisioned",
+        {"argv": ["-m", module, "fetch"], "rc": rc, "present": browser_ready()},
+    )
+
+
 def _start_fleet(
     cfg: CrawlConfig, state_path: Path, supervisor: Supervisor
 ) -> BrowserFleet | None:
     if not cfg.browser_lane:
         return None
+    if cfg.browser_provision:
+        _provision_browser(state_path, supervisor)
     fleet = BrowserFleet(cfg.browser_workers, event_log=_event_log(state_path))
     fleet.set_proxies(list(getattr(cfg, "proxy_endpoints", []) or []))
     fleet.set_profiles(list(getattr(cfg, "browser_profiles", []) or []))

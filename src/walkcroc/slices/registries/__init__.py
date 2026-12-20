@@ -10,7 +10,7 @@ from typing import Any, cast
 import httpx
 
 from walkcroc.kernel.context import SliceContext, SliceResult
-from walkcroc.kernel.scheduler import on_target
+from walkcroc.kernel.scheduling import on_target
 
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 

@@ -15,7 +15,7 @@ from walkcroc.daemon import app, lifecycle
 from walkcroc.daemon.migrator import restore_snapshot, run_migrations
 from walkcroc.kernel.config import CrawlConfig
 from walkcroc.kernel.frontier import Frontier
-from walkcroc.kernel.graphdb import GraphDB
+from walkcroc.kernel.graph import GraphDB
 
 
 def _version(db_path: Path) -> int:

@@ -81,6 +81,9 @@ class CrawlConfig:
     keep_clones: bool = False
     deep_lane: bool = True
     browser_lane: bool = True
+    browser_provision: bool = (
+        False  # fetch the paired browser at daemon init (opt-in per host)
+    )
     http_lane: bool = False
     deep_max_pages: int = 15  # per-domain page cap for the deep lane
     browser_workers: int = (

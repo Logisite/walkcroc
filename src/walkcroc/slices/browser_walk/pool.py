@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import multiprocessing as mp
 import os
 from contextlib import suppress
@@ -52,9 +51,10 @@ def _browser_kwargs(
 def open_browser(
     proxy_url: str | None = None, profile: dict[str, Any] | None = None
 ) -> BrowserCM:
-    sync_api: Any = importlib.import_module("camoufox.sync_api")
-    camoufox: Any = sync_api.Camoufox
-    return cast(BrowserCM, camoufox(**_browser_kwargs(proxy_url, profile)))
+    from walkcroc.slices.browser_walk.engine import launcher_class
+
+    launcher = launcher_class()
+    return cast(BrowserCM, launcher(**_browser_kwargs(proxy_url, profile)))
 
 
 def init_browser_worker(proxy_url: str | None = None) -> None:

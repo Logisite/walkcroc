@@ -14,7 +14,8 @@ from walkcroc.daemon.specs import Spec
 from walkcroc.kernel.config import CrawlConfig
 from walkcroc.kernel.context import BrowserFleetPort, SliceContext, SliceResult
 from walkcroc.kernel.frontier import Frontier
-from walkcroc.kernel.graphdb import GraphDB
+from walkcroc.kernel.graph import GraphDB
+from walkcroc.kernel.scheduling import reorganise
 from walkcroc.slices.registry import SLICES, SliceEntry, enabled_slices, run_slices
 
 
@@ -71,6 +72,16 @@ def checkpoint(ctx: SliceContext) -> None:
     tmp.replace(path)
     with suppress(OSError):
         (ctx.out_dir / "heartbeat").write_text(str(time.time()), encoding="utf-8")
+
+
+def _maybe_reorganise(ctx: SliceContext, seeds: set[str]) -> None:
+    if not getattr(ctx.config, "reorganise_each_cycle", False):
+        return
+    normalised = {s.lower().removeprefix("www.").rstrip("/") for s in seeds if s}
+    if not normalised:
+        return
+    with suppress(Exception):
+        reorganise(ctx.graph, normalised, ctx.out_dir)
 
 
 def _slice_dict(result: SliceResult) -> dict[str, int]:
@@ -343,6 +354,7 @@ def _run_specs(ctx: SliceContext, stats: dict[str, Any], specs: list[Spec]) -> N
                 slot["status"] = "converging"
                 _run_one_quantum(ctx, stats, slice_name, fn, spec, slot)
                 checkpoint(ctx)
+            _maybe_reorganise(ctx, set(domains) | set(ctx.seeds))
             remaining = [
                 d
                 for d in domains
@@ -452,6 +464,8 @@ def run_cycle(
             if entry is None:
                 continue
             _run_slice_quanta(ctx, stats, name, entry)
+        _maybe_reorganise(ctx, set(ctx.seeds))
+        checkpoint(ctx)
         stats["graph"] = ctx.graph.stats()
         stats["frontier"] = ctx.frontier.stats()
         return stats

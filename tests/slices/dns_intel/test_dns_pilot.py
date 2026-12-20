@@ -12,7 +12,7 @@ from pathlib import Path
 
 from walkcroc.bootstrap import build_context
 from walkcroc.kernel.config import CrawlConfig
-from walkcroc.kernel.graphdb import GraphDB
+from walkcroc.kernel.graph import GraphDB
 from walkcroc.slices.registry import enabled_slices, run_slices
 
 

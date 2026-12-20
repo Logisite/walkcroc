@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any, cast
 
-from walkcroc.kernel.scheduler import is_asset_url
+from walkcroc.kernel.scheduling import is_asset_url
 
 _DEAD_REASONS = ("fetch_failed:404", "fetch_failed:401", "fetch_failed:406")
 

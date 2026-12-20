@@ -8,6 +8,7 @@ import os
 import signal
 import sys
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import cast
@@ -42,6 +43,21 @@ def _parser() -> argparse.ArgumentParser:
     emails_p = sub.add_parser("emails")
     emails_p.add_argument("domain", nargs="?", default="")
     emails_p.add_argument("--limit", type=int, default=100)
+    neigh_p = sub.add_parser("neighbors")
+    neigh_p.add_argument("label")
+    neigh_p.add_argument("--kind", default="")
+    neigh_p.add_argument("--hops", type=int, default=1)
+    pagerank_p = sub.add_parser("pagerank")
+    pagerank_p.add_argument("label")
+    pagerank_p.add_argument("--kind", default="")
+    pagerank_p.add_argument("--top", type=int, default=20)
+    comm_p = sub.add_parser("communities")
+    comm_p.add_argument("--limit", type=int, default=20)
+    path_p = sub.add_parser("path")
+    path_p.add_argument("from_label")
+    path_p.add_argument("to_label")
+    path_p.add_argument("--from-kind", default="")
+    path_p.add_argument("--to-kind", default="")
     tree_p = sub.add_parser("tree")
     tree_p.add_argument("domain")
     watch_p = sub.add_parser("watch")
@@ -94,27 +110,88 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
 
-def _dispatch(client: Client, args: argparse.Namespace) -> int:
-    if args.command == "stats":
-        _print(client.stats())
-    elif args.command == "emails":
-        _print(client.emails(args.domain, args.limit))
-    elif args.command == "tree":
-        _print(client.tree(args.domain))
-    elif args.command == "export":
-        return _export_full(client, args)
-    elif args.command == "stop":
-        try:
-            _print(client.stop())
-        except ClientError:
-            return _stop_fallback(client.state_dir)
-    elif args.command == "status":
-        _print(client.status())
-    elif args.command == "plan":
-        _print(client.plan(args.file.read_text(encoding="utf-8")))
-    elif args.command == "watch":
-        return _watch(client, args.interval, args.once)
+def _cmd_stats(client: Client, _args: argparse.Namespace) -> int:
+    _print(client.stats())
     return 0
+
+
+def _cmd_emails(client: Client, args: argparse.Namespace) -> int:
+    _print(client.emails(args.domain, args.limit))
+    return 0
+
+
+def _cmd_tree(client: Client, args: argparse.Namespace) -> int:
+    _print(client.tree(args.domain))
+    return 0
+
+
+def _cmd_export(client: Client, args: argparse.Namespace) -> int:
+    return _export_full(client, args)
+
+
+def _cmd_stop(client: Client, _args: argparse.Namespace) -> int:
+    try:
+        _print(client.stop())
+    except ClientError:
+        return _stop_fallback(client.state_dir)
+    return 0
+
+
+def _cmd_status(client: Client, _args: argparse.Namespace) -> int:
+    _print(client.status())
+    return 0
+
+
+def _cmd_plan(client: Client, args: argparse.Namespace) -> int:
+    _print(client.plan(args.file.read_text(encoding="utf-8")))
+    return 0
+
+
+def _cmd_watch(client: Client, args: argparse.Namespace) -> int:
+    return _watch(client, args.interval, args.once)
+
+
+def _dispatch(client: Client, args: argparse.Namespace) -> int:
+    handler = _HANDLERS.get(args.command)
+    if handler is None:
+        return 0
+    return handler(client, args)
+
+
+def _dispatch_graph(client: Client, args: argparse.Namespace) -> int:
+    """Graph-analysis verbs (neighbors/pagerank/communities/path)."""
+    if args.command == "neighbors":
+        _print(client.neighbors(args.label, args.kind or None, args.hops))
+    elif args.command == "pagerank":
+        _print(client.pagerank(args.label, args.kind or None, args.top))
+    elif args.command == "communities":
+        _print(client.communities(args.limit))
+    elif args.command == "path":
+        _print(
+            client.graph_path(
+                args.from_label,
+                args.to_label,
+                args.from_kind or None,
+                args.to_kind or None,
+            )
+        )
+    return 0
+
+
+_HANDLERS: dict[str, Callable[[Client, argparse.Namespace], int]] = {
+    "stats": _cmd_stats,
+    "emails": _cmd_emails,
+    "tree": _cmd_tree,
+    "export": _cmd_export,
+    "stop": _cmd_stop,
+    "status": _cmd_status,
+    "plan": _cmd_plan,
+    "watch": _cmd_watch,
+    "neighbors": _dispatch_graph,
+    "pagerank": _dispatch_graph,
+    "communities": _dispatch_graph,
+    "path": _dispatch_graph,
+}
 
 
 def _atomic_write(path: Path, text: str) -> None:

@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 
 from walkcroc.kernel.context import SliceContext, SliceResult
-from walkcroc.kernel.fetcher import Fetcher
-from walkcroc.kernel.robots import RobotsCache
+from walkcroc.kernel.fetch.fetcher import Fetcher
+from walkcroc.kernel.fetch.robots import RobotsCache
 from walkcroc.slices.http_walk.deepen import run_deepen
 from walkcroc.slices.http_walk.walk import crawl_domain
 

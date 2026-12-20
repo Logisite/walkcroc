@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 
 from walkcroc.daemon import lifecycle
-from walkcroc.slices.browser_walk.render import BrowserLike
+from walkcroc.slices.browser_walk import BrowserLike
 
 Task = tuple[str, ...]
 WorkerFn = Callable[[Task], list[dict[str, Any]]]
@@ -39,7 +39,7 @@ def _run_browser_task(
     proxy_url: str | None,
     seed: int,
 ) -> list[dict[str, Any]]:
-    from walkcroc.slices.browser_walk.deep import deep_walk
+    from walkcroc.slices.browser_walk import deep_walk
 
     items = list(task)
     domain = str(items[0])
@@ -47,7 +47,7 @@ def _run_browser_task(
     capture_dir = Path(capture) if capture else None
     start_url = items[3] if isinstance(items[3], str) else None
     if proxy_url:
-        from walkcroc.kernel.proxyguard import probe_endpoint
+        from walkcroc.kernel.fetch.proxyguard import probe_endpoint
 
         if not probe_endpoint(proxy_url, timeout=1.0):
             return [
@@ -96,7 +96,7 @@ def _real_worker_loop(
     profile: dict[str, Any] | None = None,
 ) -> None:
     _close_fds(close_fds)
-    from walkcroc.slices.browser_walk.pool import open_browser
+    from walkcroc.slices.browser_walk import open_browser
 
     cm = open_browser(proxy_url, profile)
     browser = cm.__enter__()
@@ -181,7 +181,7 @@ class BrowserFleet:
         self._proxies = list(endpoints)
 
     def proxy_stats(self) -> dict[str, Any]:
-        from walkcroc.kernel.proxyguard import healthy_aliases
+        from walkcroc.kernel.fetch.proxyguard import healthy_aliases
 
         return {
             "configured": len(self._proxies),
@@ -300,7 +300,7 @@ class BrowserFleet:
         if self._unavailable or not tasks:
             return None
         if self._proxies:
-            from walkcroc.kernel.proxyguard import has_healthy_proxy
+            from walkcroc.kernel.fetch.proxyguard import has_healthy_proxy
 
             if not has_healthy_proxy(self._proxies):
                 return None

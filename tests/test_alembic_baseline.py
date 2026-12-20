@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from walkcroc.kernel.frontier import Frontier
-from walkcroc.kernel.graphdb import GraphDB
+from walkcroc.kernel.graph import GraphDB
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 

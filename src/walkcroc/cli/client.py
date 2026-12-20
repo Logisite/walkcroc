@@ -85,6 +85,47 @@ class Client:
             params = f"domain={domain}&{params}"
         return self.get(f"/api/emails?{params}")
 
+    def neighbors(
+        self, label: str, kind: str | None = None, hops: int = 1
+    ) -> dict[str, Any]:
+        path = f"/api/neighbors?label={label}&hops={hops}"
+        if kind:
+            path += f"&kind={kind}"
+        return self.get(path)
+
+    def _analysis_get(self, path: str) -> dict[str, Any]:
+        previous = self.timeout
+        self.timeout = 300.0
+        try:
+            return self.get(path)
+        finally:
+            self.timeout = previous
+
+    def pagerank(
+        self, label: str, kind: str | None = None, top: int = 20
+    ) -> dict[str, Any]:
+        path = f"/api/graph/pagerank?label={label}&top={top}"
+        if kind:
+            path += f"&kind={kind}"
+        return self._analysis_get(path)
+
+    def communities(self, limit: int = 20) -> dict[str, Any]:
+        return self._analysis_get(f"/api/graph/communities?limit={limit}")
+
+    def graph_path(
+        self,
+        from_label: str,
+        to_label: str,
+        from_kind: str | None = None,
+        to_kind: str | None = None,
+    ) -> dict[str, Any]:
+        path = f"/api/graph/path?from_label={from_label}&to_label={to_label}"
+        if from_kind:
+            path += f"&from_kind={from_kind}"
+        if to_kind:
+            path += f"&to_kind={to_kind}"
+        return self._analysis_get(path)
+
     def tree(self, domain: str) -> dict[str, Any]:
         return self.get(f"/api/tree?domain={domain}")
 

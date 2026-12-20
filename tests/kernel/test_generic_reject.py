@@ -3,8 +3,8 @@
 
 The canonical list is src/walkcroc/kernel/generic_localparts.txt.
 Every entry must classify as "generic" in BOTH classifiers the deposit
-paths use (kernel.extract._classify for page deposits,
-kernel.scheduler.reclassify for browser/deep deposits + reorg prune),
+paths use (kernel.fetch.extract._classify for page deposits,
+kernel.scheduling.reclassify for browser/deep deposits + reorg prune),
 and named-person controls must NOT classify as generic.
 
 Run:  uv run pytest tests/kernel/test_generic_reject.py
@@ -13,8 +13,8 @@ Run:  uv run pytest tests/kernel/test_generic_reject.py
 from pathlib import Path
 
 from walkcroc.kernel.config import GENERIC_LOCALPARTS
-from walkcroc.kernel.extract import _classify
-from walkcroc.kernel.scheduler import reclassify
+from walkcroc.kernel.fetch.extract import _classify
+from walkcroc.kernel.scheduling import reclassify
 
 ROOT = Path(__file__).resolve().parents[2]
 

@@ -12,12 +12,21 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LOGDIR = Path(os.environ.get("GATE_LOG_DIR", ROOT / "logs" / "gate"))
+
+
+def _pytest_stage() -> list[str]:
+    """Pytest with no internet: a network namespace with loopback when possible."""
+    if os.geteuid() == 0 and shutil.which("unshare") and shutil.which("ip"):
+        inner = "ip link set lo up && exec uv run --offline pytest -q"
+        return ["unshare", "-n", "--", "bash", "-c", inner]
+    return ["uv", "run", "pytest", "-q"]
 
 STAGES: dict[str, list[list[str]]] = {
     "lint": [
@@ -39,7 +48,7 @@ STAGES: dict[str, list[list[str]]] = {
         ],
     ],
     "types": [["uv", "run", "basedpyright", "src/walkcroc"]],
-    "test": [["uv", "run", "pytest", "-q"]],
+    "test": [_pytest_stage()],
     # Block complexity stays strict (B); small slice modules legitimately
     # rank B on maintainability, so module/average thresholds are B.
     "metrics": [

@@ -11,8 +11,8 @@ from dataclasses import dataclass, field
 from typing import cast
 
 from walkcroc.kernel.context import SliceContext, SliceResult
-from walkcroc.kernel.fetcher import Fetcher
-from walkcroc.kernel.robots import RobotsCache
+from walkcroc.kernel.fetch.fetcher import Fetcher
+from walkcroc.kernel.fetch.robots import RobotsCache
 from walkcroc.slices.http_walk.walk import DomainSummary, crawl_domain
 
 

@@ -44,6 +44,22 @@ class Supervisor:
         with self._lock:
             return [p for p in self._procs if p.poll() is None]
 
+    def run(self, argv: list[str], timeout: float) -> int:
+        """Spawn a tracked child, wait for it, and return its exit code."""
+        proc = subprocess.Popen(
+            argv,
+            start_new_session=True,
+            text=True,
+        )
+        self.register(proc)
+        try:
+            return proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            return -1
+        finally:
+            self.unregister(proc)
+
     @staticmethod
     def _signal_group(proc: subprocess.Popen[str], sig: signal.Signals) -> None:
         try:

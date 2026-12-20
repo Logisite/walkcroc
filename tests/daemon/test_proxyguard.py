@@ -9,7 +9,7 @@ from walkcroc.bootstrap import build_context
 from walkcroc.daemon.browser_fleet import BrowserFleet
 from walkcroc.kernel.config import CrawlConfig
 from walkcroc.kernel.context import SliceResult
-from walkcroc.kernel.proxyguard import healthy_aliases, probe_endpoint
+from walkcroc.kernel.fetch.proxyguard import healthy_aliases, probe_endpoint
 from walkcroc.slices.browser_walk import _drain
 
 

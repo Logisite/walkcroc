@@ -5,7 +5,6 @@ where Camoufox is not installed (local dev machine); the VM leg
 runs them for real.
 """
 
-import importlib.util
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -111,9 +110,15 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
+def _browser_ready() -> bool:
+    from walkcroc.slices.browser_walk import browser_ready
+
+    return browser_ready()
+
+
 @pytest.mark.skipif(
-    importlib.util.find_spec("camoufox") is None,
-    reason="Camoufox not installed locally; VM leg runs the real browser",
+    not _browser_ready(),
+    reason="browser binary not installed locally; VM leg runs it",
 )
 def test_drain_bfs_finds_js_and_depth_emails(tmp_path: Path) -> None:
     srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)

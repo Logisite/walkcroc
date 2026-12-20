@@ -14,7 +14,8 @@ from pathlib import Path
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 
-from walkcroc.kernel.persistence import FrontierBase, GraphBase
+from walkcroc.kernel.frontier.models import FrontierBase
+from walkcroc.kernel.graph.models import GraphBase
 
 revision: str = "0001"
 down_revision: str | Sequence[str] | None = None

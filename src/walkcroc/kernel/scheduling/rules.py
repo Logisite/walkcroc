@@ -13,13 +13,10 @@ from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select
 
-from walkcroc.kernel.config import (
-    FREEMAIL_DOMAINS,
-    GENERIC_LOCALPARTS,
-    PLACEHOLDER_DOMAINS,
-)
-from walkcroc.kernel.graphdb import GraphDB
-from walkcroc.kernel.persistence import Edge, Node
+from walkcroc.kernel.config import PLACEHOLDER_DOMAINS
+from walkcroc.kernel.graph import GraphDB
+from walkcroc.kernel.graph.kinds import classify_email
+from walkcroc.kernel.graph.models import Edge, Node
 
 log = logging.getLogger(__name__)
 
@@ -152,21 +149,8 @@ def on_target(email: str, seed_domains: set[str]) -> bool:
 
 
 def reclassify(email: str, seed_domains: set[str]) -> str:
-    """Kind against the seed set (not the email's own domain, which would
-    make everything 'personal'): generic wordlist -> generic, freemail ->
-    personal_freemail, on-seed -> personal, otherwise third_party."""
-    local, _, dom = email.partition("@")
-    dom = dom.lower().rstrip(".")
-    base = local.lower().split("+")[0]
-    if dom in PLACEHOLDER_DOMAINS or base in {"example", "test", "user"}:
-        return "placeholder"
-    if base in GENERIC_LOCALPARTS:
-        return "generic"
-    if dom in FREEMAIL_DOMAINS:
-        return "personal_freemail"
-    if any(dom == s or dom.endswith("." + s) for s in seed_domains):
-        return "personal"
-    return "third_party"
+    """Backwards-compatible alias for the canonical classifier."""
+    return classify_email(email, seed_domains)
 
 
 def _add_degree(

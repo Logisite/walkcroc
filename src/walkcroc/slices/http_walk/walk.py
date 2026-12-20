@@ -12,9 +12,9 @@ from typing import Any, TextIO
 from urllib.parse import urlparse
 
 from walkcroc.kernel.context import SliceContext
-from walkcroc.kernel.extract import PageExtraction, extract_from_html
-from walkcroc.kernel.fetcher import Fetcher
-from walkcroc.kernel.robots import RobotsCache
+from walkcroc.kernel.fetch.extract import PageExtraction, extract_from_html
+from walkcroc.kernel.fetch.fetcher import Fetcher
+from walkcroc.kernel.fetch.robots import RobotsCache
 from walkcroc.slices.http_walk.seeds import base_candidates, seed_urls
 
 PushFn = Callable[[int, str, int], None]
