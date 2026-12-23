@@ -1,0 +1,156 @@
+namespace dash.widgets.plot
+
+/// Plot a value series as a filled braille line chart.
+///
+/// The series is scaled to its own maximum and drawn bottom-up into a
+/// `width` by `height` cell grid: every cell is two dot columns by four
+/// dot rows, so the chart has 2x horizontal and 4x vertical resolution
+/// without any color. Consecutive samples are joined vertically so
+/// steep segments stay continuous.
+pub fn braille_plot(values: [u64], width: u64, height: u64) -> Vec<str> {
+    let rows: Vec<str> = []
+    if width == 0 || height == 0 {
+        return rows
+    }
+    let dot_w = width * 2
+    let dot_h = height * 4
+    let cells: Vec<u64> = []
+    let cell_count = width * height
+    for _ in 0..cell_count {
+        cells.push(0)
+    }
+    let n = values.len()
+    if n > 0 {
+        let peak: u64 = 1
+        for v in values {
+            if v > peak {
+                peak = v
+            }
+        }
+        let span = dot_w - 1
+        let last = n - 1
+        let prev: u64 = 0
+        let has_prev = false
+        for x in 0..dot_w {
+            let pos = x * last
+            let idx = if span == 0 { 0 } else { pos / span }
+            let frac = if span == 0 { 0 } else { pos % span }
+            let lo = values[idx]
+            let hi = values[if idx < last { idx + 1 } else { last }]
+            let sample = if span == 0 {
+                lo
+            } else {
+                (lo * (span - frac) + hi * frac) / span
+            }
+            let y = dot_h - 1 - sample * (dot_h - 1) / peak
+            let from = if has_prev && prev < y { prev } else { y }
+            let to = if has_prev && prev > y { prev } else { y }
+            for yy in from..=to {
+                let cell = (yy / 4) * width + x / 2
+                cells[cell] |= dash.widgets.braille.dot_bit(x % 2, yy % 4)
+            }
+            prev = y
+            has_prev = true
+        }
+    }
+    for row in 0..height {
+        let line = ""
+        for col in 0..width {
+            line.push(dash.widgets.braille.glyph(cells[row * width + col]))
+        }
+        rows.push(line)
+    }
+    rows
+}
+
+test "empty series renders blank rows of the right shape" {
+    let rows = braille_plot([], 4, 2)
+    assert rows.len() == 2
+    assert rows[0].len() == 12
+    assert rows[0] == rows[1]
+}
+
+test "zero width or height renders nothing" {
+    assert braille_plot([1, 2], 0, 4).len() == 0
+    assert braille_plot([1, 2], 4, 0).len() == 0
+}
+
+test "flat series draws one row of dots" {
+    let rows = braille_plot([5, 5, 5, 5], 4, 4)
+    let filled: u64 = 0
+    for row in rows {
+        if row != "⠀⠀⠀⠀" {
+            filled += 1
+        }
+    }
+    assert filled == 1
+}
+
+test "rising series fills bottom left to top right" {
+    let rows = braille_plot([0, 100], 2, 2)
+    assert rows.len() == 2
+    assert rows[0] != "⠀⠀"
+    assert rows[1] != "⠀⠀"
+}
+
+test "demo render" {
+    let rows = braille_plot(
+        [3, 5, 4, 9, 12, 8, 14, 11, 18, 16, 21, 19, 24], 28, 6
+    )
+    assert rows.len() == 6
+}
+
+/// Write the plot into a terminal grid with one style.
+pub fn draw_braille(
+    mut g: terminal.Grid,
+    col: u64,
+    row: u64,
+    values: [u64],
+    width: u64,
+    height: u64,
+    style: terminal.Style,
+) -> u64 {
+    let rows = braille_plot(values, width, height)
+    let drawn: u64 = 0
+    for line in rows {
+        terminal.put_str(mut g, col, row + drawn, line, style)
+        drawn += 1
+    }
+    drawn
+}
+
+/// Write the plot into a grid with a vertical color ramp: `low` at the
+/// baseline, `high` at the peak row.
+pub fn draw_braille_ramp(
+    mut g: terminal.Grid,
+    col: u64,
+    row: u64,
+    values: [u64],
+    width: u64,
+    height: u64,
+    low: tui.Color,
+    high: tui.Color,
+) -> u64 {
+    let rows = braille_plot(values, width, height)
+    let drawn: u64 = 0
+    let span = if height > 1 { height - 1 } else { 1 }
+    for line in rows {
+        let alpha = ((span - drawn) * 255 / span).to_u8()
+        let color = tui.Color.tint(low, high, alpha)
+        let style = tui.to_term_style(color, tui.Color.default(), 0)
+        terminal.put_str(mut g, col, row + drawn, line, style)
+        drawn += 1
+    }
+    drawn
+}
+
+test "draw writes into the grid and reports rows" {
+    let g = terminal.new_grid(8, 4)
+    let style = tui.to_term_style(tui.Color.ansi(2), tui.Color.default(), 0)
+    let drawn = draw_braille(mut g, 0, 0, [1, 2, 3, 4], 8, 4, style)
+    assert drawn == 4
+    let ramp = draw_braille_ramp(
+        mut g, 0, 0, [1, 2, 3, 4], 8, 4, tui.Color.rgb(0, 80, 0), tui.Color.rgb(0, 255, 0)
+    )
+    assert ramp == 4
+}

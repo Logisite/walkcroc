@@ -1,0 +1,36 @@
+namespace dash
+
+pub fn main() needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let e = terminal.new_encoder(false)
+    loop (n: u64 = 0) {
+        if n >= 60 {
+            break
+        }
+        let g = terminal.new_grid(12, 7)
+        let out = std.bytes.Bytes.new()
+        let frame = dash.widgets.sprite.walker(n)
+        let rows = dash.widgets.sprite.render_dots(frame)
+        let drawn: u64 = 0
+        for line in rows {
+            let shade = if rows.len() > 1 {
+                drawn * 255 / (rows.len() - 1)
+            } else {
+                255
+            }
+            let color = tui.Color.tint(
+                tui.Color.rgb(90, 170, 255), tui.Color.rgb(255, 130, 60), shade.to_u8()
+            )
+            let style = tui.to_term_style(color, tui.Color.default(), 0)
+            terminal.put_str(mut g, 3, 1 + drawn, line, style)
+            drawn += 1
+        }
+        terminal.diff(mut g, mut e, mut out)
+        std.sys.Stdio.write_out(out.view_of())?
+        std.time.sleep(std.time.millis(120))
+        continue(n + 1)
+    }
+    let tail = std.bytes.Bytes.new()
+    terminal.write_private_mode(mut tail, 25, false)
+    std.sys.Stdio.write_out(tail.view_of())?
+    std.sys.Stdio.write_out("\n")?
+}

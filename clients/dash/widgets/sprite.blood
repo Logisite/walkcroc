@@ -1,0 +1,76 @@
+namespace dash.widgets.sprite
+
+/// Dot-art rows for one walking step (16 dots wide). Even steps lead
+/// with the left leg, odd steps with the right.
+pub fn walker(step: u64) -> Vec<str> {
+    let rows: Vec<str> = []
+    rows.push("....####........")
+    rows.push("...######.......")
+    rows.push("...######.......")
+    rows.push("....####........")
+    rows.push(".....###........")
+    rows.push("..#########.....")
+    rows.push(".#...###...#....")
+    rows.push("#....###....#...")
+    rows.push(".....###........")
+    rows.push(".....###........")
+    rows.push(".....###........")
+    rows.push(".....###........")
+    rows.push("....#####.......")
+    if step % 2 == 0 {
+        rows.push("...#..#.........")
+        rows.push("..#....#........")
+        rows.push(".#......#.......")
+        rows.push("#........#......")
+    } else {
+        rows.push(".....#..#.......")
+        rows.push(".....#....#.....")
+        rows.push("....#......#....")
+        rows.push("...#........#...")
+    }
+    rows
+}
+
+/// Render dot-art rows ('#' = dot) as braille cell rows.
+pub fn render_dots(frame: [str]) -> Vec<str> {
+    let rows: Vec<str> = []
+    if frame.len() == 0 {
+        return rows
+    }
+    let width = frame[0].len()
+    let cell_rows = (frame.len() + 3) / 4
+    let cell_cols = (width + 1) / 2
+    for cr in 0..cell_rows {
+        let line = ""
+        for cc in 0..cell_cols {
+            let bits: u64 = 0
+            for sy in 0..4 {
+                for sx in 0..2 {
+                    let dy = cr * 4 + sy
+                    let dx = cc * 2 + sx
+                    if dy < frame.len() && dx < width {
+                        if frame[dy].byte(dx) == '#' {
+                            bits |= dash.widgets.braille.dot_bit(sx, sy)
+                        }
+                    }
+                }
+            }
+            line.push(dash.widgets.braille.glyph(bits))
+        }
+        rows.push(line)
+    }
+    rows
+}
+
+test "one solid dot cell renders as a braille cell" {
+    let rows = render_dots(["#.", "#.", "#.", "#."])
+    assert rows.len() == 1
+    assert rows[0] == "⠏"
+}
+
+test "walker alternates legs" {
+    let left = walker(0)
+    let right = walker(1)
+    assert left.len() == right.len()
+    assert left[left.len() - 1] != right[right.len() - 1]
+}
