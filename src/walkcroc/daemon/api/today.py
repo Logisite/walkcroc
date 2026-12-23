@@ -34,15 +34,22 @@ def today_block(state: DaemonState, now: float | None = None) -> dict[str, Any]:
     visits = frontier.visited_since(win.week_start)
     nodes = graph.nodes_since(win.week_start)
     visit_ts = [t for t, _domain in visits]
-    email_nodes = [(t, kind) for t, node_kind, kind in nodes if node_kind == "email"]
+    email_nodes = [
+        (t, kind) for t, node_kind, _label, kind in nodes if node_kind == "email"
+    ]
     email_ts = [t for t, _kind in email_nodes]
 
     today_visits = [t for t in visit_ts if t >= win.today_start]
     today_emails = [t for t in email_ts if t >= win.today_start]
     today_kinds = [kind for t, kind in email_nodes if t >= win.today_start]
+    today_email_labels = {
+        label
+        for t, node_kind, label, _kind in nodes
+        if node_kind == "email" and t >= win.today_start
+    }
     today_domains = {domain for t, domain in visits if t >= win.today_start}
     new_domains = sum(
-        1 for t, kind, _ in nodes if kind == "domain" and t >= win.today_start
+        1 for t, kind, _label, _ in nodes if kind == "domain" and t >= win.today_start
     )
 
     local_now = datetime.fromtimestamp(moment, win.tz)
@@ -64,7 +71,7 @@ def today_block(state: DaemonState, now: float | None = None) -> dict[str, Any]:
         "uniques": {
             "pages": len(set(today_visits)),
             "domains": len(today_domains),
-            "emails": len(set(today_kinds)),
+            "emails": len(today_email_labels),
         },
         "hours": [
             {"hour": h, "pages": page_hours[h], "hits": hit_hours[h]}

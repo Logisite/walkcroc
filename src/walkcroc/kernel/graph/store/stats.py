@@ -54,17 +54,17 @@ class Stats(StoreBase):
             dist[bucket] = dist.get(bucket, 0) + 1
         return dist
 
-    def nodes_since(self, since: float) -> list[tuple[float, str, str]]:
-        """Node first-seen timestamps with kind and classified email kind."""
+    def nodes_since(self, since: float) -> list[tuple[float, str, str, str]]:
+        """Node first-seen timestamps with kind, label and email kind."""
         stmt = (
-            select(Node.first_seen, Node.kind, Node.props)
+            select(Node.first_seen, Node.kind, Node.label, Node.props)
             .where(Node.first_seen >= since)
             .order_by(Node.first_seen)
         )
         with self._lock, Session(self._engine) as session:
             rows = session.execute(stmt).all()
-        out: list[tuple[float, str, str]] = []
-        for first_seen, kind, props in rows:
+        out: list[tuple[float, str, str, str]] = []
+        for first_seen, kind, label, props in rows:
             email_kind = ""
             if str(kind) == "email":
                 parsed: object = None
@@ -73,5 +73,5 @@ class Stats(StoreBase):
                 if isinstance(parsed, dict):
                     raw = cast(dict[str, Any], parsed).get("kind")
                     email_kind = str(raw) if raw else "unclassified"
-            out.append((float(first_seen), str(kind), email_kind))
+            out.append((float(first_seen), str(kind), str(label), email_kind))
         return out
