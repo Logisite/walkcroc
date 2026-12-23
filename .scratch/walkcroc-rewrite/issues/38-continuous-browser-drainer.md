@@ -4,11 +4,17 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Drainer thread owns the browser queue and keeps the fleet fed while HTTP/intel run
-- [ ] Cycle emits no browser pieces when the drainer owns the queue; one owner, no queue race
-- [ ] `BrowserFleet.map_tasks` serialized so concurrent callers cannot interleave batches
-- [ ] Drainer counters appear in state.json/watch; queue length trends down under load
-- [ ] Shutdown: drainer stops on the event, joins bounded, fleet terminated with no orphans
-- [ ] Test with a real fleet (`worker_fn`) and a temp frontier: queued rows drain, results are written, drainer stops on the event
+- [x] Drainer thread owns the browser queue and keeps the fleet fed while HTTP/intel run
+- [x] Cycle emits no browser pieces when the drainer owns the queue; one owner, no queue race
+- [x] `BrowserFleet.map_tasks` serialized so concurrent callers cannot interleave batches
+- [x] Drainer counters appear in state.json/watch; queue length trends down under load
+- [x] Shutdown: drainer stops on the event, joins bounded, fleet terminated with no orphans
+- [x] Test with a real fleet (`worker_fn`) and a temp frontier: queued rows drain, results are written, drainer stops on the event
+
+**Notes:** deployed and observed: drain batches=2 pages=182 emails=1 errors=0 with the queue
+falling 847 -> 805 and browser_results.jsonl growing. Two fleet bugs surfaced and were fixed
+in the same work: a worker dying mid-task left map_tasks waiting forever (now the batch is
+abandoned and retried), and the camoucat host GPU probe timed out killing workers (now
+block_webgl is configurable and the worker requeues on a failed launch).
