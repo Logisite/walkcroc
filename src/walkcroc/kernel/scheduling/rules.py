@@ -15,7 +15,6 @@ from sqlalchemy.sql import Select
 
 from walkcroc.kernel.config import PLACEHOLDER_DOMAINS
 from walkcroc.kernel.graph import GraphDB
-from walkcroc.kernel.graph.analysis import domain_signals
 from walkcroc.kernel.graph.kinds import classify_email
 from walkcroc.kernel.graph.models import Edge, Node
 
@@ -219,6 +218,8 @@ def prioritise(
     """
     if graph is None or not domains:
         return sorted(domains)
+    from walkcroc.kernel.graph.analysis import domain_signals
+
     wanted = {d.lower().removeprefix("www.").split(":")[0] for d in domains}
     try:
         degree, email_count = _graph_scores(graph, wanted)

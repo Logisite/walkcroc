@@ -25,13 +25,6 @@ from walkcroc.daemon.api.status import snapshot, spec_summaries
 from walkcroc.daemon.api.today import today_block
 from walkcroc.daemon.api.version import VERSION
 from walkcroc.kernel.graph import GraphDB
-from walkcroc.kernel.graph.analysis import bridges as graph_bridges
-from walkcroc.kernel.graph.analysis import cliques as graph_cliques
-from walkcroc.kernel.graph.analysis import communities as graph_communities
-from walkcroc.kernel.graph.analysis import cores as graph_cores
-from walkcroc.kernel.graph.analysis import influence as graph_influence
-from walkcroc.kernel.graph.analysis import personalized_pagerank
-from walkcroc.kernel.graph.analysis import shortest_path as graph_shortest_path
 
 
 def _require_auth(state: DaemonState, request: Request) -> None:
@@ -171,6 +164,8 @@ def _install_read_routes(app: FastAPI, state: DaemonState) -> None:
     def graph_pagerank(
         request: Request, label: str = "", kind: str | None = None, top: int = 20
     ) -> JSONResponse:
+        from walkcroc.kernel.graph.analysis import personalized_pagerank
+
         _require_auth(state, request)
         graph = state.graph or GraphDB(state.out_dir / "graph.db")
         found = personalized_pagerank(graph, label, kind or None, max(1, min(200, top)))
@@ -182,6 +177,8 @@ def _install_read_routes(app: FastAPI, state: DaemonState) -> None:
 
     @app.get("/api/graph/communities")
     def graph_communities_ep(request: Request, limit: int = 20) -> dict[str, object]:
+        from walkcroc.kernel.graph.analysis import communities as graph_communities
+
         _require_auth(state, request)
         graph = state.graph or GraphDB(state.out_dir / "graph.db")
         return graph_communities(graph, max(1, min(200, limit)))
@@ -194,6 +191,8 @@ def _install_read_routes(app: FastAPI, state: DaemonState) -> None:
         from_kind: str | None = None,
         to_kind: str | None = None,
     ) -> JSONResponse:
+        from walkcroc.kernel.graph.analysis import shortest_path as graph_shortest_path
+
         _require_auth(state, request)
         graph = state.graph or GraphDB(state.out_dir / "graph.db")
         found = graph_shortest_path(
@@ -208,18 +207,24 @@ def _install_read_routes(app: FastAPI, state: DaemonState) -> None:
 
     @app.get("/api/graph/bridges")
     def graph_bridges_ep(request: Request, top: int = 20) -> dict[str, object]:
+        from walkcroc.kernel.graph.analysis import bridges as graph_bridges
+
         _require_auth(state, request)
         graph = state.graph or GraphDB(state.out_dir / "graph.db")
         return graph_bridges(graph, max(1, min(200, top)))
 
     @app.get("/api/graph/cores")
     def graph_cores_ep(request: Request, limit: int = 100) -> dict[str, object]:
+        from walkcroc.kernel.graph.analysis import cores as graph_cores
+
         _require_auth(state, request)
         graph = state.graph or GraphDB(state.out_dir / "graph.db")
         return graph_cores(graph, max(1, min(1000, limit)))
 
     @app.get("/api/graph/influence")
     def graph_influence_ep(request: Request, top: int = 20) -> dict[str, object]:
+        from walkcroc.kernel.graph.analysis import influence as graph_influence
+
         _require_auth(state, request)
         graph = state.graph or GraphDB(state.out_dir / "graph.db")
         return graph_influence(graph, max(1, min(200, top)))
@@ -228,6 +233,8 @@ def _install_read_routes(app: FastAPI, state: DaemonState) -> None:
     def graph_cliques_ep(
         request: Request, k: int = 3, limit: int = 20
     ) -> dict[str, object]:
+        from walkcroc.kernel.graph.analysis import cliques as graph_cliques
+
         _require_auth(state, request)
         graph = state.graph or GraphDB(state.out_dir / "graph.db")
         return graph_cliques(graph, max(2, min(10, k)), max(1, min(200, limit)))

@@ -11,7 +11,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
-from walkcroc.bootstrap import run_cycle
 from walkcroc.daemon import lifecycle
 from walkcroc.daemon.api.listener import DaemonHTTPServer
 from walkcroc.daemon.api.live import (
@@ -57,6 +56,8 @@ def _serve_loop(
     cycle_sleep: float,
     seeds: tuple[str, ...],
 ) -> None:
+    from walkcroc.bootstrap import run_cycle
+
     live = server.daemon_state
     try:
         while not stop.is_set():

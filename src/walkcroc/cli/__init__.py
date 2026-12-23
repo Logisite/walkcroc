@@ -14,8 +14,6 @@ from pathlib import Path
 from typing import cast
 
 from walkcroc.cli.client import Client, ClientError
-from walkcroc.daemon import lifecycle
-from walkcroc.daemon.specs import DEFAULT_CONFIG, SAMPLE_SPEC, parse_spec_text
 
 
 def _default_state_dir() -> Path:
@@ -226,6 +224,8 @@ def _atomic_write(path: Path, text: str) -> None:
 
 
 def _init_cmd(state_dir: Path, force: bool) -> int:
+    from walkcroc.daemon.specs import DEFAULT_CONFIG, SAMPLE_SPEC
+
     desired = state_dir / "desired"
     desired.mkdir(parents=True, exist_ok=True)
     created: list[str] = []
@@ -242,6 +242,8 @@ def _init_cmd(state_dir: Path, force: bool) -> int:
 
 
 def _apply_cmd(state_dir: Path, files: list[str]) -> int:
+    from walkcroc.daemon.specs import parse_spec_text
+
     desired = state_dir / "desired"
     desired.mkdir(parents=True, exist_ok=True)
     staged: list[tuple[Path, str]] = []
@@ -270,6 +272,8 @@ def _alive(pid: int) -> bool:
 
 
 def _stop_fallback(state_dir: Path, grace: float = 5.0) -> int:
+    from walkcroc.daemon import lifecycle
+
     info = lifecycle.read_service_info(state_dir)
     pid = info.get("pid") if info else None
     if not isinstance(pid, int):

@@ -11,7 +11,6 @@ import traceback
 from contextlib import suppress
 from typing import TYPE_CHECKING
 
-from walkcroc.bootstrap import checkpoint
 from walkcroc.daemon import lifecycle
 from walkcroc.daemon.api.listener import DaemonHTTPServer, create_server
 from walkcroc.daemon.api.live import event_log_path
@@ -59,6 +58,8 @@ def run_migrations(out: Path, state_path: Path) -> int | None:
 
 
 def final_checkpoint(out: Path, cfg: CrawlConfig) -> None:
+    from walkcroc.bootstrap import checkpoint
+
     with suppress(Exception):
         frontier = Frontier(out / "frontier.db")
         graph = GraphDB(out / "graph.db")

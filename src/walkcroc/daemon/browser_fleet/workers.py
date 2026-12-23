@@ -9,9 +9,10 @@ from contextlib import suppress
 from multiprocessing.queues import Queue
 from multiprocessing.synchronize import Event as MpEvent
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
-from walkcroc.slices.browser_walk import BrowserLike
+if TYPE_CHECKING:
+    from walkcroc.slices.browser_walk import BrowserLike
 
 Task = tuple[str, ...]
 WorkerFn = Callable[[Task], list[dict[str, Any]]]
