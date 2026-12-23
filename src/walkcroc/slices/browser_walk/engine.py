@@ -64,6 +64,14 @@ def browser_present() -> bool:
         path_fn(download_if_missing=False)
     except Exception:
         return False
+    pkgman = getattr(path_module, "PKGMAN", None)
+    launch = getattr(pkgman, "launch_path", None)
+    if launch is None:
+        return True
+    try:
+        launch()
+    except Exception:
+        return False
     return True
 
 
