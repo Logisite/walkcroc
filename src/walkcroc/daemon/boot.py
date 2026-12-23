@@ -120,6 +120,7 @@ def start_fleet(
     fleet = BrowserFleet(cfg.browser_workers, event_log=event_log_path(state_path))
     fleet.set_proxies(list(getattr(cfg, "proxy_endpoints", []) or []))
     fleet.set_profiles(list(getattr(cfg, "browser_profiles", []) or []))
+    fleet.set_block_webgl(bool(getattr(cfg, "block_webgl", False)))
     fleet.start()
     supervisor.on_shutdown(fleet.shutdown)
     return fleet

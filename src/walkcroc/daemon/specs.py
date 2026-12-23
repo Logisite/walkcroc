@@ -329,4 +329,5 @@ browser_workers = 3
 browser_batch_pages = 20
 browser_max_batches = 25
 browser_provision = true
+block_webgl = false
 """

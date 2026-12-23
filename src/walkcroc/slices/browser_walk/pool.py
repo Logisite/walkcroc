@@ -27,7 +27,9 @@ class BrowserCM(Protocol):
 
 
 def _browser_kwargs(
-    proxy_url: str | None = None, profile: dict[str, Any] | None = None
+    proxy_url: str | None = None,
+    profile: dict[str, Any] | None = None,
+    block_webgl: bool = False,
 ) -> dict[str, Any]:
     kwargs: dict[str, Any] = {
         "headless": True,
@@ -45,16 +47,21 @@ def _browser_kwargs(
         locale = profile.get("locale")
         if isinstance(locale, str) and locale:
             kwargs["locale"] = locale
+    if block_webgl:
+        kwargs["block_webgl"] = True
+        kwargs["i_know_what_im_doing"] = True
     return kwargs
 
 
 def open_browser(
-    proxy_url: str | None = None, profile: dict[str, Any] | None = None
+    proxy_url: str | None = None,
+    profile: dict[str, Any] | None = None,
+    block_webgl: bool = False,
 ) -> BrowserCM:
     from walkcroc.slices.browser_walk.engine import launcher_class
 
     launcher = launcher_class()
-    return cast(BrowserCM, launcher(**_browser_kwargs(proxy_url, profile)))
+    return cast(BrowserCM, launcher(**_browser_kwargs(proxy_url, profile, block_webgl)))
 
 
 def init_browser_worker(proxy_url: str | None = None) -> None:

@@ -88,6 +88,7 @@ def real_worker_loop(
     proxy_url: str | None = None,
     seed: int = 0,
     profile: dict[str, Any] | None = None,
+    block_webgl: bool = False,
 ) -> None:
     close_fds(close_fds_to_close)
     from walkcroc.slices.browser_walk import open_browser
@@ -104,7 +105,7 @@ def real_worker_loop(
             continue
         if cm is None:
             try:
-                cm = open_browser(proxy_url, profile)
+                cm = open_browser(proxy_url, profile, block_webgl)
                 browser = cm.__enter__()
             except Exception as e:
                 cm = None

@@ -49,6 +49,7 @@ class BrowserFleet:
         self._close_fds: tuple[int, ...] = ()
         self._proxies: list[dict[str, str]] = []
         self._profiles: list[dict[str, Any]] = []
+        self._block_webgl = False
         self._generations: dict[int, int] = {}
         self._counted_dead: dict[int, int] = {}
         self._last_result_at: dict[int, float] = {}
@@ -60,6 +61,9 @@ class BrowserFleet:
 
     def set_profiles(self, profiles: list[dict[str, Any]]) -> None:
         self._profiles = list(profiles)
+
+    def set_block_webgl(self, block: bool) -> None:
+        self._block_webgl = block
 
     def set_proxies(self, endpoints: list[dict[str, str]]) -> None:
         self._proxies = list(endpoints)
@@ -111,6 +115,7 @@ class BrowserFleet:
                     proxy_url,
                     seed,
                     profile,
+                    self._block_webgl,
                 ),
                 daemon=True,
             )
