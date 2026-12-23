@@ -46,6 +46,13 @@ vigilance:
   classification, scheduling rules); a generic `utils` or
   `common` module is a smell that the responsibility has not
   been named yet.
+- **Name modules for behaviour, not for file roles.** `app.py`,
+  `service.py`, `main.py`, `models.py`, `utils.py` name a stock
+  Python shape, not a responsibility, and become dumping
+  grounds. Name the module after what it owns (`frontier/queue`,
+  `graph/deposits`, `daemon/supervision`) and let the package
+  express the layer. A module whose name would fit any project is
+  a prompt to find the real responsibility.
 - **Growth stays inside the owning module.** A second behaviour
   becomes a second submodule in the same package. A file past
   400 lines splits internally before it grows further.
