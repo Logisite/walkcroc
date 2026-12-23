@@ -12,7 +12,7 @@ from walkcroc.kernel.context import SliceContext, SliceResult
 from walkcroc.kernel.fetch.proxyguard import has_healthy_proxy
 from walkcroc.slices.browser_walk.deep import deep_walk
 from walkcroc.slices.browser_walk.pool import browser_pool, open_browser, pool_deep
-from walkcroc.slices.browser_walk.queue import merge_queue, select_targets
+from walkcroc.slices.browser_walk.queue import merge_queue, prune_queue, select_targets
 from walkcroc.slices.browser_walk.render import BrowserLike
 
 __all__ = [
@@ -25,6 +25,7 @@ __all__ = [
     "merge_queue",
     "open_browser",
     "pool_deep",
+    "prune_queue",
     "quanta",
     "select_targets",
 ]
@@ -256,7 +257,7 @@ def _drain(
         targets = [t for t in targets if str(t.get("domain", "")) in domains]
     result.skipped += skipped_assets + skipped_dead
     if not targets:
-        ctx.frontier.rewrite_browser_queue(merge_queue(lines, set()))
+        ctx.frontier.rewrite_browser_queue(prune_queue(lines))
         return
     if _proxy_blocked(ctx):
         result.skipped += len(targets)
@@ -267,7 +268,7 @@ def _drain(
         for recs in per_target:
             _account_recs(ctx, result, recs, "browser", fh)
     ctx.frontier.rewrite_browser_queue(
-        merge_queue(ctx.frontier.read_browser_queue(), processed)
+        prune_queue(merge_queue(ctx.frontier.read_browser_queue(), processed))
     )
 
 
@@ -356,8 +357,13 @@ def quanta(
     if not _available():
         return
     limit = int(getattr(ctx.config, "browser_batch_pages", 20) or 20)
+    max_batches = int(getattr(ctx.config, "browser_max_batches", 25) or 25)
     batches = 0
-    while ctx.frontier.read_browser_queue() and not ctx.stop.is_set() and batches < 25:
+    while (
+        ctx.frontier.read_browser_queue()
+        and not ctx.stop.is_set()
+        and batches < max_batches
+    ):
         batches += 1
         yield "browser", (lambda: _batch_drain(ctx, limit, domains))
     deep_all = list(ctx.deep_domains)

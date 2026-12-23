@@ -37,8 +37,8 @@ def spec_quanta(
     pieces: list[tuple[str, Any]] = []
     if spec.behaviours.get("http"):
         pieces.extend(http_pieces(ctx, spec, domains))
-    pieces.extend(intel_pieces(ctx, spec, domains))
     pieces.extend(browser_clone_pieces(ctx, spec, domains))
+    pieces.extend(intel_pieces(ctx, spec, domains))
     return pieces
 
 

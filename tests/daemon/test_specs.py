@@ -181,3 +181,26 @@ def test_init_apply_plan_status(tmp_path: Path) -> None:
         httpd.shutdown()
         httpd.server_close()
         thread.join(timeout=10)
+
+
+def test_browser_quanta_precede_intel(tmp_path: Path) -> None:
+    from walkcroc.bootstrap import build_context
+    from walkcroc.bootstrap.specs import spec_quanta
+    from walkcroc.daemon.specs import Spec
+
+    cfg = CrawlConfig(out_dir=tmp_path, browser_lane=True, browser_max_batches=1)
+    ctx = build_context(tmp_path, {"example.dev"}, cfg)
+    try:
+        ctx.frontier.append_browser_queue(
+            {
+                "domain": "example.dev",
+                "url": "https://example.dev/",
+                "reason": "js_empty_or_thin",
+            }
+        )
+        spec = Spec(name="t", behaviours={"browser": True, "intel_dns": True})
+        names = [name for name, _fn in spec_quanta(ctx, spec, ["example.dev"])]
+        assert names
+        assert names[0] == "browser"
+    finally:
+        ctx.close()

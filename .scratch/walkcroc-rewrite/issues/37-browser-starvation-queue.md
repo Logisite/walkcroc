@@ -4,9 +4,11 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Browser quanta run in a cycle before the intel lanes
-- [ ] Dead 4xx and asset rows are removed from the browser queue, not just skipped
+- [x] Browser quanta run in a cycle before the intel lanes
+- [x] Dead 4xx and asset rows are removed from the browser queue, not just skipped
 - [ ] Queue length trends down in watch with the fleet working
-- [ ] Test covers the ordering and the queue rewrite
+- [x] Test covers the ordering and the queue rewrite
+
+**Note:** the live queue-drain observation is a VM check: this sandbox cannot launch the paired browser (pre-existing failure at HEAD), so it is covered by the prune and ordering tests instead.

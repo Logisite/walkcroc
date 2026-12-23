@@ -56,6 +56,7 @@ class CloneCfg(_Strict):
 class BrowserCfg(_Strict):
     browser_workers: int | None = Field(default=None, ge=1, le=16)
     browser_batch_pages: int | None = Field(default=None, ge=1, le=10_000)
+    browser_max_batches: int | None = Field(default=None, ge=1, le=1000)
     browser_provision: bool | None = None
     capture_on_failure: bool | None = None
 

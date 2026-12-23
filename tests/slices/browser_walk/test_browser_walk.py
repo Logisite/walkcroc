@@ -14,7 +14,7 @@ import pytest
 
 from walkcroc.bootstrap import build_context
 from walkcroc.kernel.config import CrawlConfig
-from walkcroc.slices.browser_walk.queue import merge_queue, select_targets
+from walkcroc.slices.browser_walk.queue import merge_queue, prune_queue, select_targets
 from walkcroc.slices.registry import run_slices
 
 
@@ -72,6 +72,15 @@ def test_merge_queue_drops_processed_keeps_new_appends() -> None:
     ]
     merged = merge_queue(current, {"https://a.dev/app"})
     assert merged == [json.dumps({"url": "https://a.dev/new"}), "broken line"]
+
+
+def test_prune_queue_drops_dead_and_assets() -> None:
+    live = json.dumps({"url": "https://a.dev/", "reason": "js_empty_or_thin"})
+    asset = json.dumps({"url": "https://a.dev/logo.png", "reason": "js_thin"})
+    gone = json.dumps({"url": "https://a.dev/gone", "reason": "fetch_failed:404"})
+    auth = json.dumps({"url": "https://a.dev/private", "reason": "fetch_failed:401"})
+    pruned = prune_queue([live, asset, gone, auth, "broken line"])
+    assert pruned == [live, "broken line"]
 
 
 def test_collect_with_empty_queue_is_noop(tmp_path: Path) -> None:

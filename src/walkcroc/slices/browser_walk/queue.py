@@ -57,3 +57,19 @@ def merge_queue(current_lines: list[str], processed_urls: set[str]) -> list[str]
         if t is None or str(t.get("url", "")) not in processed_urls:
             final.append(line)
     return final
+
+
+def prune_queue(lines: list[str]) -> list[str]:
+    """Drop rows that can never be fetched: assets and dead 4xx."""
+    kept: list[str] = []
+    for line in lines:
+        t = _parse(line)
+        if t is None:
+            kept.append(line)
+            continue
+        if is_asset_url(str(t.get("url", ""))):
+            continue
+        if any(str(t.get("reason", "")).startswith(p) for p in _DEAD_REASONS):
+            continue
+        kept.append(line)
+    return kept

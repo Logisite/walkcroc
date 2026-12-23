@@ -93,6 +93,7 @@ class CrawlConfig:
         3  # parallel Camoufox processes for browser/deep lanes (own device each)
     )
     browser_batch_pages: int = 20  # queued pages per browser quantum
+    browser_max_batches: int = 25  # browser batches per cycle (lane fairness)
     min_free_mb: int = 500  # disk guard: pause cycles below this free space
     proxy_endpoints: list[dict[str, str]] = field(default_factory=list)
     browser_profiles: list[dict[str, Any]] = field(default_factory=list)
