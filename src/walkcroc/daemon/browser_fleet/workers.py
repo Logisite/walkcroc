@@ -91,8 +91,8 @@ def real_worker_loop(
     close_fds(close_fds_to_close)
     from walkcroc.slices.browser_walk import open_browser
 
-    cm = open_browser(proxy_url, profile)
-    browser = cm.__enter__()
+    cm: Any = None
+    browser: BrowserLike | None = None
     while not shutdown.is_set():
         if index >= int(target.value):
             break
@@ -101,11 +101,15 @@ def real_worker_loop(
             item = task_q.get(timeout=0.5)
         if item is None:
             continue
+        if cm is None:
+            cm = open_browser(proxy_url, profile)
+            browser = cm.__enter__()
         batch_id, seq, task = item
         recs = run_browser_task(browser, task, proxy_url, seed)
         result_q.put((batch_id, seq, index, recs))
-    with suppress(Exception):
-        cm.__exit__(None, None, None)
+    if cm is not None:
+        with suppress(Exception):
+            cm.__exit__(None, None, None)
 
 
 def fake_worker_loop(
