@@ -241,6 +241,9 @@ def _run_drain_targets(
         pooled = _drain_pool(ctx, targets, workers)
         if pooled is not None:
             return pooled
+        if ctx.browser_fleet is not None:
+            ctx.log_failure("browser", "", "fleet batch abandoned; rows stay queued")
+            return [], set()
     return _drain_sequential(ctx, targets)
 
 

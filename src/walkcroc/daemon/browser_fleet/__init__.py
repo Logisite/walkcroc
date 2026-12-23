@@ -239,6 +239,10 @@ class BrowserFleet:
         if proc.is_alive():
             self._maybe_recycle(index, proc)
             return
+        if self._inflight:
+            # a worker died mid-batch: its task is gone, so abandon the batch
+            # instead of waiting for a result that will never arrive
+            self._recycle_seq += 1
         if index >= int(self._target.value):
             return
         age = time.time() - self._spawned_at.get(index, 0)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Callable
 from contextlib import suppress
 from multiprocessing.queues import Queue
@@ -102,8 +103,15 @@ def real_worker_loop(
         if item is None:
             continue
         if cm is None:
-            cm = open_browser(proxy_url, profile)
-            browser = cm.__enter__()
+            try:
+                cm = open_browser(proxy_url, profile)
+                browser = cm.__enter__()
+            except Exception as e:
+                cm = None
+                sys.stderr.write(f"browser launch failed: {e}\n")
+                task_q.put(item)
+                shutdown.wait(1.0)
+                continue
         batch_id, seq, task = item
         recs = run_browser_task(browser, task, proxy_url, seed)
         result_q.put((batch_id, seq, index, recs))
