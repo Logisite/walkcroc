@@ -17,7 +17,8 @@ import httpx
 
 from walkcroc.bootstrap import build_context
 from walkcroc.cli.client import Client
-from walkcroc.daemon import app, lifecycle, supervisor
+from walkcroc.daemon import api, lifecycle, supervisor
+from walkcroc.daemon.serve import serve
 from walkcroc.kernel.config import CrawlConfig
 from walkcroc.slices.http_walk.quanta import quanta as http_quanta
 
@@ -37,7 +38,7 @@ def test_foreign_port_refused_structured(tmp_path: Path) -> None:
     port = int(holder.getsockname()[1])
     state = tmp_path / "state"
     try:
-        assert app.serve(out_dir=tmp_path / "out", state_dir=state, port=port) == 2
+        assert serve(out_dir=tmp_path / "out", state_dir=state, port=port) == 2
     finally:
         holder.close()
     events = [
@@ -175,35 +176,41 @@ def test_kill9_daemon_restart_steals_lock_and_serves(tmp_path: Path) -> None:
         "--cycle-sleep",
         "0.2",
     ]
-    first = subprocess.Popen(
-        cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-    )
-    try:
-        assert _wait_for(lambda: _health_ok(port), timeout=60), (
-            "first daemon never healthy"
-        )
-        os.kill(first.pid, signal.SIGKILL)
-        first.wait(timeout=10)
-        second = subprocess.Popen(
-            cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    with (
+        (tmp_path / "first.log").open("w") as first_log,
+        (tmp_path / "second.log").open("w") as second_log,
+    ):
+        first = subprocess.Popen(
+            cmd, env=env, stdout=first_log, stderr=subprocess.STDOUT
         )
         try:
             assert _wait_for(lambda: _health_ok(port), timeout=60), (
-                "restarted daemon not healthy"
+                "first daemon never healthy: "
+                f"{(tmp_path / 'first.log').read_text()[-800:]}"
             )
-            client = Client(state)
-            assert client.running()
-            assert client.stats()["frontier"] is not None
-            assert client.stop()["stopping"] is True
-            assert second.wait(timeout=30) == 0
-        finally:
-            if second.poll() is None:
-                second.kill()
-                second.wait(timeout=10)
-    finally:
-        if first.poll() is None:
-            first.kill()
+            os.kill(first.pid, signal.SIGKILL)
             first.wait(timeout=10)
+            second = subprocess.Popen(
+                cmd, env=env, stdout=second_log, stderr=subprocess.STDOUT
+            )
+            try:
+                assert _wait_for(lambda: _health_ok(port), timeout=60), (
+                    "restarted daemon not healthy: "
+                    f"{(tmp_path / 'second.log').read_text()[-800:]}"
+                )
+                client = Client(state)
+                assert client.running()
+                assert client.stats()["frontier"] is not None
+                assert client.stop()["stopping"] is True
+                assert second.wait(timeout=30) == 0
+            finally:
+                if second.poll() is None:
+                    second.kill()
+                    second.wait(timeout=10)
+        finally:
+            if first.poll() is None:
+                first.kill()
+                first.wait(timeout=10)
 
 
 def test_quarantine_expires_after_long_interval(tmp_path: Path) -> None:
@@ -243,7 +250,7 @@ def test_deleted_token_fails_closed(tmp_path: Path) -> None:
     out.mkdir(parents=True)
     token = lifecycle.issue_token(state)
     stop = threading.Event()
-    httpd = app.create_server(out, state, "127.0.0.1", 0, token, stop)
+    httpd = api.create_server(out, state, "127.0.0.1", 0, token, stop)
     port = int(httpd.server_address[1])
     thread = threading.Thread(
         target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
