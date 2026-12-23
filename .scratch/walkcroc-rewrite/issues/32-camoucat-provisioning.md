@@ -4,9 +4,11 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `camoucat` (or camoufox compat) declared in pyproject + locked via uv; fresh-venv `uv sync --frozen` provides the browser package
-- [ ] Browser import prefers camoucat, falls back to camoufox; pool opens via the new launcher name
-- [ ] Daemon init verifies the browser binary and fetches it when missing, with a structured event (no silent first-launch download inside a worker)
+- [x] `camoucat` (or camoufox compat) declared in pyproject + locked via uv; fresh-venv `uv sync --frozen` provides the browser package
+- [x] Browser import prefers camoucat, falls back to camoufox; pool opens via the new launcher name
+- [x] Daemon init verifies the browser binary and fetches it when missing, with a structured event (no silent first-launch download inside a worker)
 - [ ] VM fleet restarts clean on the declared dependency; browser queue drains (queue length trending down in watch)
+
+**Note:** the VM fleet leg is a deployment check; the browser queue drain also depends on the scheduling order tracked in 37.
