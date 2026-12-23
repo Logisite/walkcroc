@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import os
 import secrets
 import socket
 import threading
@@ -40,7 +41,22 @@ class InstanceLock:
         fh.write(str(_own_pid()))
         fh.flush()
         self._fh = fh
+        os.register_at_fork(after_in_child=self._close_in_child)
         return self
+
+    def _close_in_child(self) -> None:
+        """Drop the inherited lock fd in a forked child.
+
+        flock belongs to the open file description shared by fork, so
+        the child closing its copy leaves the parent's lock intact, while
+        a kill -9 of the parent no longer leaves workers holding it. The
+        handler stays registered for later forks and is a no-op once the
+        fd is gone.
+        """
+        if self._fh is not None:
+            with suppress(OSError):
+                os.close(self._fh.fileno())
+            self._fh = None
 
     def __exit__(self, *exc: object) -> None:
         if self._fh is not None:
@@ -62,8 +78,6 @@ class InstanceLock:
 
 
 def _own_pid() -> int:
-    import os
-
     return os.getpid()
 
 

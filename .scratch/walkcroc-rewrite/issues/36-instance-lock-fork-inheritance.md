@@ -4,8 +4,8 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Restarted daemon after kill -9 acquires the lock and serves `/api/health`
-- [ ] No forked child holds the lock fd (verified by scanning `/proc/*/fd` after the kill)
-- [ ] Drill passes on a clean tree and the daemon logs its refusal reason instead of dying silently
+- [x] Restarted daemon after kill -9 acquires the lock and serves `/api/health`
+- [x] No forked child holds the lock fd (verified by scanning `/proc/*/fd` after the kill)
+- [x] Drill passes on a clean tree and the daemon logs its refusal reason instead of dying silently
