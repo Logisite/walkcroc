@@ -28,6 +28,7 @@ def _pytest_stage() -> list[str]:
         return ["unshare", "-n", "--", "bash", "-c", inner]
     return ["uv", "run", "pytest", "-q"]
 
+
 STAGES: dict[str, list[list[str]]] = {
     "lint": [
         ["uv", "run", "ruff", "check", "--fix", "."],
@@ -52,6 +53,7 @@ STAGES: dict[str, list[list[str]]] = {
     # Block complexity stays strict (B); small slice modules legitimately
     # rank B on maintainability, so module/average thresholds are B.
     "metrics": [
+        ["uv", "run", "python", "scripts/module_size.py"],
         ["uv", "run", "radon", "cc", "src/walkcroc", "-s"],
         [
             "uv",

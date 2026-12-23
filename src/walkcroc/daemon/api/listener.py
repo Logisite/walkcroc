@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING
 import uvicorn
 from fastapi import FastAPI
 
+from walkcroc.daemon.api.live import DaemonState
 from walkcroc.daemon.api.routes import create_app
-from walkcroc.daemon.api.state import DaemonState
 from walkcroc.kernel.frontier import Frontier
 from walkcroc.kernel.graph import GraphDB
 

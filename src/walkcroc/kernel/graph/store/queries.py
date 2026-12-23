@@ -1,54 +1,19 @@
-"""Graph store: people / companies / domains / repos / accounts / emails.
-
-SQLite-backed node+edge graph (WAL, thread-safe via a lock). Nodes are
-keyed by (kind, normalised label) so the same person discovered via
-GitHub, npm, and a homepage collapses into one node; edges carry the
-provenance (source URL/API, timestamp) of every relationship claim.
-
-Node types:  person | company | domain | repo | account | email | page
-Edge types:  authored_commit | contributor_to | maintainer_of |
-             member_of | works_at | owns_domain | publishes_package |
-             found_on | reports_to | same_as_candidate | mentions
-
-The graph is the integration point for every intel module: HTTP crawl,
-GitHub, registries, DNS, HN, and archives all deposit here, and
-relationship walking (graphwalk) traverses edges to discover new
-people/companies/repos that no single source listed directly.
-"""
+"""Read-side graph queries: nodes, edges, neighbourhoods, exports."""
 
 from __future__ import annotations
 
 import json
 import logging
-import threading
-import time
-from collections.abc import Generator, Sequence
-from contextlib import contextmanager, suppress
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from collections.abc import Sequence
+from typing import Any
 
-from sqlalchemy import create_engine, func, insert, select, text
-from sqlalchemy.engine import Engine
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from walkcroc.kernel.graph.kinds import classify_email
-from walkcroc.kernel.graph.models import Edge, GraphBase, Node
-
-if TYPE_CHECKING:
-    from walkcroc.kernel.graph.duckread import DuckReader
+from walkcroc.kernel.graph.models import Edge, Node
+from walkcroc.kernel.graph.store.base import StoreBase, norm_label
 
 log = logging.getLogger(__name__)
-
-
-def _norm_label(kind: str, label: str) -> str:
-    lab = label.strip()
-    if kind in ("email", "domain"):
-        lab = lab.lower()
-    if kind == "domain":
-        lab = lab.removeprefix("www.").rstrip("/")
-    if kind == "account":
-        lab = lab.lstrip("@").lower()
-    return lab
 
 
 def _group_sources(
@@ -71,74 +36,9 @@ def _group_sources(
     return sources
 
 
-class GraphDB:
-    def __init__(self, db_path: Path) -> None:
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._db_path = Path(db_path)
-        self._duck_reader: DuckReader | None = None
-        self._lock = threading.RLock()
-        self._engine: Engine = create_engine(
-            f"sqlite:///{db_path}",
-            connect_args={"timeout": 30, "check_same_thread": False},
-        )
-        with self._engine.connect() as conn:
-            conn.execute(text("PRAGMA journal_mode=WAL"))
-            conn.execute(text("PRAGMA synchronous=NORMAL"))
-            conn.commit()
-        GraphBase.metadata.create_all(self._engine)
-
-    # -- nodes ------------------------------------------------------------
-    @staticmethod
-    def _with_email_kind(
-        kind: str, label: str, props: dict[str, Any]
-    ) -> dict[str, Any]:
-        if kind == "email" and not props.get("kind"):
-            props = {**props, "kind": classify_email(label, set())}
-        return props
-
-    def upsert_node(
-        self, kind: str, label: str, props: dict[str, Any] | None = None
-    ) -> int:
-        lab = _norm_label(kind, label)
-        now = time.time()
-        with self._lock, Session(self._engine) as session:
-            node = (
-                session.execute(
-                    select(Node).where(Node.kind == kind, Node.label == lab)
-                )
-                .scalars()
-                .first()
-            )
-            if node is None:
-                node = Node(
-                    kind=kind,
-                    label=lab,
-                    props=json.dumps(
-                        self._with_email_kind(kind, lab, dict(props or {}))
-                    ),
-                    first_seen=now,
-                    last_seen=now,
-                )
-                session.add(node)
-                session.flush()
-                node_id = int(node.id)
-            else:
-                merged: dict[str, Any] = self._with_email_kind(
-                    kind,
-                    lab,
-                    {
-                        **json.loads(node.props or "{}"),
-                        **(props or {}),
-                    },
-                )
-                node.props = json.dumps(merged)
-                node.last_seen = now
-                node_id = int(node.id)
-            session.commit()
-            return node_id
-
+class Queries(StoreBase):
     def node_id(self, kind: str, label: str) -> int | None:
-        lab = _norm_label(kind, label)
+        lab = norm_label(kind, label)
         with self._lock, Session(self._engine) as session:
             row = session.execute(
                 select(Node.id).where(Node.kind == kind, Node.label == lab)
@@ -160,29 +60,6 @@ class GraphDB:
             "label": row[2],
             "props": json.loads(row[3] or "{}"),
         }
-
-    # -- edges ------------------------------------------------------------
-    def add_edge(
-        self,
-        src_kind: str,
-        src_label: str,
-        rel: str,
-        dst_kind: str,
-        dst_label: str,
-        source: str = "",
-        src_props: dict[str, Any] | None = None,
-        dst_props: dict[str, Any] | None = None,
-    ) -> tuple[int, int]:
-        s = self.upsert_node(src_kind, src_label, src_props)
-        d = self.upsert_node(dst_kind, dst_label, dst_props)
-        with self._lock, Session(self._engine) as session:
-            session.execute(
-                insert(Edge)
-                .prefix_with("OR IGNORE")
-                .values(src=s, dst=d, rel=rel, source=source, ts=time.time())
-            )
-            session.commit()
-        return s, d
 
     def neighbors(
         self, node_id: int, rel: str | None = None, direction: str = "out"
@@ -219,10 +96,9 @@ class GraphDB:
             for r in rows
         ]
 
-    # -- convenience queries ------------------------------------------------
     def emails_for_domain(self, domain: str) -> list[dict[str, Any]]:
         """Email nodes whose domain part matches (exact or subdomain)."""
-        dom = _norm_label("domain", domain)
+        dom = norm_label("domain", domain)
         with self._lock, Session(self._engine) as session:
             rows = session.execute(
                 select(Node.id, Node.label, Node.props).where(Node.kind == "email")
@@ -310,7 +186,7 @@ class GraphDB:
             else:
                 row = session.execute(
                     select(Node.id, Node.kind, Node.label, Node.props).where(
-                        Node.label == _norm_label("email", label)
+                        Node.label == norm_label("email", label)
                         if "@" in label
                         else Node.label == label.strip()
                     )
@@ -318,60 +194,6 @@ class GraphDB:
         if not row:
             return None
         return int(row[0]), str(row[1]), str(row[2]), json.loads(row[3] or "{}")
-
-    def kind_distribution(self) -> dict[str, int]:
-        try:
-            return self._duck().kind_distribution()
-        except Exception:
-            log.debug(
-                "duckdb read unavailable; falling back to sqlalchemy",
-                exc_info=True,
-            )
-        with self._lock, Session(self._engine) as session:
-            rows = session.execute(select(Node.props).where(Node.kind == "email")).all()
-        dist: dict[str, int] = {}
-        for (props_json,) in rows:
-            bucket = "unclassified"
-            parsed: object = None
-            with suppress(Exception):
-                parsed = json.loads(props_json or "{}")
-            if isinstance(parsed, dict):
-                raw = cast(dict[str, Any], parsed).get("kind")
-                if isinstance(raw, str) and raw:
-                    bucket = raw
-            dist[bucket] = dist.get(bucket, 0) + 1
-        return dist
-
-    def backfill_email_kinds(self, seed_domains: set[str]) -> int:
-        """Stamp/refresh kind on every email node; returns changed count.
-
-        Non-destructive complement to the reorg sweep: rows are never
-        deleted here, only reclassified against the given seed set.
-        """
-        seeds = {s.lower().removeprefix("www.").rstrip("/") for s in seed_domains}
-        changed = 0
-        with self._lock, Session(self._engine) as session:
-            rows = (
-                session.execute(select(Node).where(Node.kind == "email"))
-                .scalars()
-                .all()
-            )
-            for node in rows:
-                parsed: object = None
-                with suppress(Exception):
-                    parsed = json.loads(node.props or "{}")
-                props: dict[str, Any] = (
-                    dict(cast(dict[str, Any], parsed))
-                    if isinstance(parsed, dict)
-                    else {}
-                )
-                new_kind = classify_email(str(node.label), seeds)
-                if props.get("kind") != new_kind:
-                    props["kind"] = new_kind
-                    node.props = json.dumps(props)
-                    changed += 1
-            session.commit()
-        return changed
 
     def snapshot(self) -> dict[str, Any]:
         """Full node/edge snapshot for read-side analysis (NetworkX)."""
@@ -466,74 +288,3 @@ class GraphDB:
                 if nb["kind"] == "person":
                     people[nb["id"]] = nb
         return list(people.values())
-
-    def checkpoint(self) -> None:
-        for attempt in range(3):
-            try:
-                with self._lock, self._engine.begin() as conn:
-                    conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
-            except Exception:
-                time.sleep(0.1 * (attempt + 1))
-            else:
-                return
-
-    def stats(self) -> dict[str, Any]:
-        with self._lock, Session(self._engine) as session:
-            nodes = session.execute(
-                select(Node.kind, func.count()).group_by(Node.kind)
-            ).all()
-            edges = int(
-                session.execute(select(func.count()).select_from(Edge)).scalar_one()
-            )
-        return {
-            "nodes_by_kind": dict(nodes),
-            "edges": edges,
-            "email_kinds": self.kind_distribution(),
-        }
-
-    def nodes_since(self, since: float) -> list[tuple[float, str, str]]:
-        """Node first-seen timestamps with kind and classified email kind."""
-        stmt = (
-            select(Node.first_seen, Node.kind, Node.props)
-            .where(Node.first_seen >= since)
-            .order_by(Node.first_seen)
-        )
-        with self._lock, Session(self._engine) as session:
-            rows = session.execute(stmt).all()
-        out: list[tuple[float, str, str]] = []
-        for first_seen, kind, props in rows:
-            email_kind = ""
-            if str(kind) == "email":
-                parsed: object = None
-                with suppress(Exception):
-                    parsed = json.loads(props or "{}")
-                if isinstance(parsed, dict):
-                    raw = cast(dict[str, Any], parsed).get("kind")
-                    email_kind = str(raw) if raw else "unclassified"
-            out.append((float(first_seen), str(kind), email_kind))
-        return out
-
-    @contextmanager
-    def transaction(self) -> Generator[Session, None, None]:
-        with self._lock, Session(self._engine) as session:
-            try:
-                yield session
-            except Exception:
-                session.rollback()
-                raise
-            else:
-                session.commit()
-
-    def _duck(self) -> DuckReader:
-        if self._duck_reader is None:
-            from walkcroc.kernel.graph.duckread import DuckReader
-
-            self._duck_reader = DuckReader(self._db_path)
-        return self._duck_reader
-
-    def close(self) -> None:
-        with self._lock:
-            if self._duck_reader is not None:
-                self._duck_reader.close()
-                self._duck_reader = None
-            self._engine.dispose()

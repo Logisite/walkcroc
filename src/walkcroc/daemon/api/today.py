@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from walkcroc.kernel.activity import bucket, day_labels, windows
 
 if TYPE_CHECKING:
-    from walkcroc.daemon.api.state import DaemonState
+    from walkcroc.daemon.api.live import DaemonState
 
 _PERSONAL = frozenset({"personal", "personal_freemail"})
 _CANONICAL_KINDS = ("personal", "personal_freemail", "third_party", "generic")

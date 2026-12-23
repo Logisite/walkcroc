@@ -4,9 +4,9 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Gate stage fails on any module over 400 lines and passes on the tree
-- [ ] Layer-role module names replaced with behaviour names (daemon app surface first)
-- [ ] `graph/store`, `bootstrap`, `browser_fleet` split into behaviour modules under 400 lines
-- [ ] AGENTS.md naming rule backed by the mechanical check
+- [x] Gate stage fails on any module over 400 lines and passes on the tree
+- [x] Layer-role module names replaced with behaviour names (daemon app surface first)
+- [x] `graph/store`, `bootstrap`, `browser_fleet` split into behaviour modules under 400 lines
+- [x] AGENTS.md naming rule backed by the mechanical check
