@@ -28,7 +28,10 @@ class Domain(FrontierBase):
 
 class Visited(FrontierBase):
     __tablename__ = "visited"
-    __table_args__ = (Index("idx_visited_domain", "domain"),)
+    __table_args__ = (
+        Index("idx_visited_domain", "domain"),
+        Index("idx_visited_fetched_at", "fetched_at"),
+    )
 
     url_hash: Mapped[str] = mapped_column(Text, primary_key=True)
     url: Mapped[str] = mapped_column(Text, nullable=False)

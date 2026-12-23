@@ -274,9 +274,10 @@ def _stop_fallback(state_dir: Path, grace: float = 5.0) -> int:
 def _watch(client: Client, interval: float, once: bool) -> int:
     try:
         while True:
-            sys.stdout.write(
-                json.dumps(client.watch(), sort_keys=True, default=str) + "\n"
-            )
+            payload = client.watch()
+            today = payload.pop("today", None)
+            ordered = {"today": today, **payload} if today is not None else payload
+            sys.stdout.write(json.dumps(ordered, default=str) + "\n")
             sys.stdout.flush()
             if once:
                 return 0

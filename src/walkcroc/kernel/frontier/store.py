@@ -252,6 +252,16 @@ class Frontier:
             "visited_urls": visited,
         }
 
+    def visited_since(self, since: float) -> list[tuple[float, str]]:
+        """Fetched page timestamps and domains at or after an epoch boundary."""
+        stmt = (
+            select(Visited.fetched_at, Visited.domain)
+            .where(Visited.fetched_at >= since)
+            .order_by(Visited.fetched_at)
+        )
+        with self._lock, Session(self._engine) as session:
+            return [(float(t), str(d)) for t, d in session.execute(stmt).all()]
+
     def close(self) -> None:
         with suppress(Exception):
             self._engine.dispose()

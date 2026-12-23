@@ -19,6 +19,7 @@ class Node(GraphBase):
     __table_args__ = (
         UniqueConstraint("kind", "label"),
         Index("idx_nodes_kind", "kind"),
+        Index("idx_nodes_first_seen", "first_seen"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

@@ -6,8 +6,9 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, cast
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from walkcroc.daemon import policy
 from walkcroc.kernel.config import CrawlConfig
@@ -21,6 +22,19 @@ class DaemonCfg(_Strict):
     host: str | None = None
     port: int | None = Field(default=None, ge=1, le=65_535)
     mode: Literal["cycle", "reconcile", "auto"] | None = None
+    timezone: str | None = None
+
+    @field_validator("timezone")
+    @classmethod
+    def _known_timezone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as e:
+            msg = f"unknown timezone: {value}"
+            raise ValueError(msg) from e
+        return value
 
 
 class CrawlCfg(_Strict):
@@ -42,6 +56,7 @@ class CloneCfg(_Strict):
 class BrowserCfg(_Strict):
     browser_workers: int | None = Field(default=None, ge=1, le=16)
     browser_batch_pages: int | None = Field(default=None, ge=1, le=10_000)
+    browser_provision: bool | None = None
     capture_on_failure: bool | None = None
 
 

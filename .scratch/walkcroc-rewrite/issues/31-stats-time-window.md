@@ -4,10 +4,10 @@
 
 **Blocked by:** 27, 28
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `/api/watch` and `/api/stats` include a `today` block (pages, new emails by kind, new domains)
-- [ ] `walkcroc stats` renders the today block; `walkcroc watch` shows today's finds prominently
-- [ ] Test asserts today counts against a seeded temp graph/frontier with backdated rows excluded
-- [ ] Watch renders uptime, today's per-hour rows, and the 7-day table
-- [ ] No raw result-file or database reads needed to answer daily-find questions
+- [x] `/api/watch` and `/api/stats` include a `today` block (pages, new emails by kind, new domains)
+- [x] `walkcroc stats` renders the today block; `walkcroc watch` shows today's finds prominently
+- [x] Test asserts today counts against a seeded temp graph/frontier with backdated rows excluded
+- [x] Watch renders uptime, today's per-hour rows, and the 7-day table
+- [x] No raw result-file or database reads needed to answer daily-find questions

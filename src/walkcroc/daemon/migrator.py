@@ -12,7 +12,7 @@ from typing import Any
 
 from sqlalchemy import create_engine, text
 
-HEAD = "0001"
+HEAD = "0002"
 _COUNT_QUERIES = {
     "domains": "SELECT COUNT(*) FROM domains",
     "visited": "SELECT COUNT(*) FROM visited",

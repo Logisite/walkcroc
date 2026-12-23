@@ -47,6 +47,9 @@ class CrawlConfig:
     max_domains_per_cycle: int = 40  # continuous mode batch size
     cycle_sleep_seconds: int = 300  # pause between continuous cycles
 
+    # --- activity windows ---
+    timezone: str = "UTC"  # calendar day used by stats/watch windows
+
     # --- fetch policy ---
     timeout_seconds: float = 25.0
     max_bytes: int = 2_000_000  # response size cap per page
@@ -82,7 +85,7 @@ class CrawlConfig:
     deep_lane: bool = True
     browser_lane: bool = True
     browser_provision: bool = (
-        False  # fetch the paired browser at daemon init (opt-in per host)
+        True  # verify the paired browser at daemon init and fetch it when missing
     )
     http_lane: bool = False
     deep_max_pages: int = 15  # per-domain page cap for the deep lane

@@ -491,6 +491,28 @@ class GraphDB:
             "email_kinds": self.kind_distribution(),
         }
 
+    def nodes_since(self, since: float) -> list[tuple[float, str, str]]:
+        """Node first-seen timestamps with kind and classified email kind."""
+        stmt = (
+            select(Node.first_seen, Node.kind, Node.props)
+            .where(Node.first_seen >= since)
+            .order_by(Node.first_seen)
+        )
+        with self._lock, Session(self._engine) as session:
+            rows = session.execute(stmt).all()
+        out: list[tuple[float, str, str]] = []
+        for first_seen, kind, props in rows:
+            email_kind = ""
+            if str(kind) == "email":
+                parsed: object = None
+                with suppress(Exception):
+                    parsed = json.loads(props or "{}")
+                if isinstance(parsed, dict):
+                    raw = cast(dict[str, Any], parsed).get("kind")
+                    email_kind = str(raw) if raw else "unclassified"
+            out.append((float(first_seen), str(kind), email_kind))
+        return out
+
     @contextmanager
     def transaction(self) -> Generator[Session, None, None]:
         with self._lock, Session(self._engine) as session:
