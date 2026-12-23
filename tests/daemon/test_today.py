@@ -7,8 +7,8 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
-from walkcroc.daemon import app
-from walkcroc.daemon.app import today
+from walkcroc.daemon import api
+from walkcroc.daemon.api import today
 
 NOON = datetime(2026, 12, 20, 12, 0, tzinfo=UTC).timestamp()
 HOUR_AGO = NOON - 3600
@@ -37,7 +37,7 @@ def _seed_nodes(out_dir: Path, rows: list[tuple[str, str, str, float]]) -> None:
 
 def test_today_excludes_backdated_rows(tmp_path: Path) -> None:
     stop = threading.Event()
-    httpd = app.create_server(
+    httpd = api.create_server(
         tmp_path / "out", tmp_path / "state", "127.0.0.1", 0, "t", stop
     )
     state = httpd.daemon_state

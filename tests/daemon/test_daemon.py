@@ -11,7 +11,8 @@ import pytest
 
 from walkcroc.cli import main
 from walkcroc.cli.client import Client, ClientError
-from walkcroc.daemon import app, lifecycle
+from walkcroc.daemon import api, lifecycle
+from walkcroc.daemon.serve import serve
 
 
 def _start(
@@ -24,7 +25,7 @@ def _start(
     out.mkdir(parents=True, exist_ok=True)
     token = lifecycle.issue_token(state)
     stop = threading.Event()
-    httpd = app.create_server(out, state, "127.0.0.1", 0, token, stop)
+    httpd = api.create_server(out, state, "127.0.0.1", 0, token, stop)
     port = int(httpd.server_address[1])
     lifecycle.write_service_info(
         state,
@@ -143,7 +144,7 @@ def test_second_instance_lock_refused_with_pid(
         else:
             raise AssertionError
         assert caught.pid == os.getpid()
-        rc = app.serve(out_dir=tmp_path / "out", state_dir=state)
+        rc = serve(out_dir=tmp_path / "out", state_dir=state)
         assert rc == 3
     assert f"pid {os.getpid()}" in capsys.readouterr().err
     events = [
@@ -162,7 +163,7 @@ def test_startup_failure_is_one_structured_event(
     bad_out = tmp_path / "a-file"
     bad_out.write_text("not a directory", encoding="utf-8")
     state = tmp_path / "state"
-    rc = app.serve(out_dir=bad_out, state_dir=state)
+    rc = serve(out_dir=bad_out, state_dir=state)
     assert rc == 2
     captured = capsys.readouterr()
     assert "Traceback" not in captured.out + captured.err

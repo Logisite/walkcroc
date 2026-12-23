@@ -11,8 +11,9 @@ import pytest
 
 from walkcroc.bootstrap import run_cycle
 from walkcroc.cli.client import Client
-from walkcroc.daemon import app, lifecycle
+from walkcroc.daemon import api, lifecycle
 from walkcroc.daemon.migrator import restore_snapshot, run_migrations
+from walkcroc.daemon.serve import serve
 from walkcroc.kernel.config import CrawlConfig
 from walkcroc.kernel.frontier import Frontier
 from walkcroc.kernel.graph import GraphDB
@@ -264,7 +265,7 @@ def test_canary_cycle_and_daemon_soak_on_migrated_copy(tmp_path: Path) -> None:
         state = tmp_path / "state"
         token = lifecycle.issue_token(state)
         stop = threading.Event()
-        httpd = app.create_server(out, state, "127.0.0.1", 0, token, stop)
+        httpd = api.create_server(out, state, "127.0.0.1", 0, token, stop)
         port = int(httpd.server_address[1])
         lifecycle.write_service_info(
             state,
@@ -300,7 +301,7 @@ def test_damaged_db_refuses_daemon_startup(tmp_path: Path) -> None:
     out.mkdir(parents=True)
     (out / "graph.db").write_bytes(b"this is not a sqlite database")
     state = tmp_path / "state"
-    assert app.serve(out_dir=out, state_dir=state) == 2
+    assert serve(out_dir=out, state_dir=state) == 2
     events = [
         json.loads(line)
         for line in (state / "logs" / "walkcroc.jsonl").read_text().splitlines()

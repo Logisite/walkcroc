@@ -9,7 +9,7 @@ import pytest
 
 from walkcroc.cli import main
 from walkcroc.cli.client import Client
-from walkcroc.daemon import app, lifecycle
+from walkcroc.daemon import api, lifecycle
 from walkcroc.kernel.graph import GraphDB
 from walkcroc.kernel.graph import analysis as ga
 
@@ -98,7 +98,7 @@ def test_graph_api_and_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
     graph = _seeded(out / "graph.db")
     graph.close()
     token = lifecycle.issue_token(state)
-    httpd = app.create_server(out, state, "127.0.0.1", 0, token, threading.Event())
+    httpd = api.create_server(out, state, "127.0.0.1", 0, token, threading.Event())
     port = int(httpd.server_address[1])
     lifecycle.write_service_info(
         state,

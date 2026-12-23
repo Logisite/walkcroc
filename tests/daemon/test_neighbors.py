@@ -10,7 +10,7 @@ import pytest
 from walkcroc.bootstrap import build_context
 from walkcroc.cli import main
 from walkcroc.cli.client import Client
-from walkcroc.daemon import app, lifecycle
+from walkcroc.daemon import api, lifecycle
 from walkcroc.kernel.config import CrawlConfig
 from walkcroc.kernel.graph import GraphDB
 from walkcroc.kernel.graph.models import Node
@@ -75,7 +75,7 @@ def test_neighbors_api_and_cli(
     graph = _seeded(out)
     graph.close()
     token = lifecycle.issue_token(state)
-    httpd = app.create_server(out, state, "127.0.0.1", 0, token, threading.Event())
+    httpd = api.create_server(out, state, "127.0.0.1", 0, token, threading.Event())
     port = int(httpd.server_address[1])
     lifecycle.write_service_info(
         state,

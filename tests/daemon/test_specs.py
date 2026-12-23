@@ -10,7 +10,7 @@ from pathlib import Path
 from walkcroc.bootstrap import run_cycle
 from walkcroc.cli import main
 from walkcroc.cli.client import Client
-from walkcroc.daemon import app, lifecycle
+from walkcroc.daemon import api, lifecycle
 from walkcroc.daemon.specs import (
     SAMPLE_SPEC,
     SpecRegistry,
@@ -146,7 +146,7 @@ def test_init_apply_plan_status(tmp_path: Path) -> None:
     out = tmp_path / "out"
     out.mkdir(parents=True, exist_ok=True)
     token = lifecycle.issue_token(state)
-    httpd = app.create_server(
+    httpd = api.create_server(
         out,
         state,
         "127.0.0.1",
