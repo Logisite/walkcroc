@@ -25,7 +25,7 @@ import httpx
 try:
     from curl_cffi import requests as _curl_requests
 except Exception:  # pragma: no cover
-    _curl_requests = None  # type: ignore[assignment]
+    _curl_requests = None  # type: ignore[assignment]  # optional curl_cffi import
 
 from walkcroc.kernel.config import CrawlConfig
 

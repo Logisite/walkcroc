@@ -90,7 +90,7 @@ def _seed(db_path: Path, domains: int) -> GraphDB:
 def _sqlalchemy_kind_distribution(graph: GraphDB) -> dict[str, int]:
     dist: dict[str, int] = {}
     # Replicates the pre-DuckDB scan: pull every props blob, parse in Python.
-    engine = graph._engine  # noqa: SLF001  (benchmark reaches the store engine)
+    engine = graph._engine
     with Session(engine) as session:
         rows = session.execute(select(Node.props).where(Node.kind == "email")).all()
     for (props_json,) in rows:
@@ -106,7 +106,7 @@ def _sqlalchemy_kind_distribution(graph: GraphDB) -> dict[str, int]:
 
 
 def _sqlalchemy_export(graph: GraphDB) -> list[dict[str, Any]]:
-    engine = graph._engine  # noqa: SLF001
+    engine = graph._engine
     with Session(engine) as session:
         page_by_id = {
             int(pid): str(label)
@@ -182,7 +182,7 @@ def main() -> int:
         )
         _time(
             "2-hop neighbourhood (Python BFS)",
-            lambda: graph._bfs_neighbors(seed_id, 2, 200),  # noqa: SLF001
+            lambda: graph._bfs_neighbors(seed_id, 2, 200),
         )
         _time(
             "3-hop neighbourhood (DuckDB recursive)",

@@ -59,12 +59,12 @@ def _repair() -> None:
 
 def upgrade() -> None:
     frontier_engine, graph_engine = _engines()
-    FrontierBase.metadata.create_all(frontier_engine)  # type: ignore[arg-type]
-    GraphBase.metadata.create_all(graph_engine)  # type: ignore[arg-type]
+    FrontierBase.metadata.create_all(frontier_engine)  # type: ignore[arg-type]  # sqlite Engine is a Connectable
+    GraphBase.metadata.create_all(graph_engine)  # type: ignore[arg-type]  # sqlite Engine is a Connectable
     _repair()
 
 
 def downgrade() -> None:
     frontier_engine, graph_engine = _engines()
-    GraphBase.metadata.drop_all(graph_engine)  # type: ignore[arg-type]
-    FrontierBase.metadata.drop_all(frontier_engine)  # type: ignore[arg-type]
+    GraphBase.metadata.drop_all(graph_engine)  # type: ignore[arg-type]  # sqlite Engine is a Connectable
+    FrontierBase.metadata.drop_all(frontier_engine)  # type: ignore[arg-type]  # sqlite Engine is a Connectable

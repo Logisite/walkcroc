@@ -18,7 +18,7 @@ from walkcroc.daemon import lifecycle
 try:
     from watchfiles import watch as _watch_files
 except Exception:  # pragma: no cover
-    _watch_files = None  # type: ignore[assignment]
+    _watch_files = None  # type: ignore[assignment]  # optional watchfiles import
 
 
 @dataclass

@@ -4,9 +4,9 @@
 
 **Blocked by:** 33, 34
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Every AGENTS.md rule appears in the inventory with a check id or an explicit `review` marker
-- [ ] Gate fails with rule id and location when a mechanical check is violated
-- [ ] Adding an unchecked, unmarked rule to AGENTS.md fails the gate
-- [ ] Checks reuse the ticket 33 import graph and ticket 34 module inventory
+- [x] Every AGENTS.md rule appears in the inventory with a check id or an explicit `review` marker
+- [x] Gate fails with rule id and location when a mechanical check is violated
+- [x] Adding an unchecked, unmarked rule to AGENTS.md fails the gate
+- [x] Checks reuse the ticket 33 import graph and ticket 34 module inventory

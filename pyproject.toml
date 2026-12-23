@@ -62,6 +62,9 @@ select = [
 # The gate runner prints stage tails and invokes fixed stage argv by design.
 "scripts/gate.py" = ["T20", "S603"]
 
+# The benchmark measures store internals on purpose (engine scan, BFS path).
+"scripts/bench_graph.py" = ["SLF001"]
+
 # Vulture whitelist imports exist only to be referenced by the scan.
 "whitelist.py" = ["F401"]
 
@@ -75,10 +78,6 @@ select = [
 # Browser pool workers each hold one process-global browser by design;
 # the fork initializer and respawn path are the only writers.
 "src/walkcroc/slices/browser_walk/pool.py" = ["PLW0603"]
-
-# The stdlib handler override must keep BaseHTTPRequestHandler's exact
-# log_message signature (parameter named format, untyped varargs).
-"src/walkcroc/daemon/app.py" = ["A002", "ANN401"]
 
 # SQLAlchemy declarative classes declare mapper arguments as plain
 # class attributes by design; the mutable-default rule does not apply.

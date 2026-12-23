@@ -124,7 +124,7 @@ def test_capture_on_visit_failure(tmp_path: Path) -> None:
     capture_dir = tmp_path / "captures"
     links = visit_page(
         FakeCtx(), "https://example.dev/app", rec, capture_dir=capture_dir
-    )  # type: ignore[arg-type]
+    )  # type: ignore[arg-type]  # duck-typed ctx for the capture test
     assert links == []
     files = sorted(p.name for p in capture_dir.iterdir())
     assert len(files) == 2

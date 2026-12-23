@@ -1,6 +1,6 @@
 # Generic/functional localparts: mailboxes that are never named-person leads.
 # One per line, lowercase. Loaded by core/config.py into GENERIC_LOCALPARTS.
-# Checked by tests/test_generic_reject.py — every entry here must classify
+# Checked by tests/test_generic_reject.py - every entry here must classify
 # as "generic" (deposit-time reject at the kernel deposit port + reorg prune).
 # Role mailboxes that can be a specific person (ceo@, founder@, owner@,
 # manager@) are deliberately NOT listed.

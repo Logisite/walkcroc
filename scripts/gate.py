@@ -54,6 +54,7 @@ STAGES: dict[str, list[list[str]]] = {
     # rank B on maintainability, so module/average thresholds are B.
     "metrics": [
         ["uv", "run", "python", "scripts/module_size.py"],
+        ["uv", "run", "python", "scripts/contract.py"],
         ["uv", "run", "radon", "cc", "src/walkcroc", "-s"],
         [
             "uv",

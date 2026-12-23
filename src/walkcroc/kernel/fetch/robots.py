@@ -1,7 +1,7 @@
 """robots.txt handling via protego (with a tiny pure-python fallback).
 
 We respect robots.txt by default: `CrawlConfig.respect_robots` gates every
-fetch in the engine. Parse failures never crash a crawl — an unreadable
+fetch in the engine. Parse failures never crash a crawl - an unreadable
 robots.txt is treated as "allow all" but recorded in the page results so
 the operator can see it happened.
 """
@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 try:  # protego is the preferred parser (handles groups + crawl-delay)
     from protego import Protego
 except Exception:  # pragma: no cover - protego is a hard dep in setup docs
-    Protego = None  # type: ignore
+    Protego = None  # type: ignore  # optional protego import
 
 
 class _Rules(Protocol):
@@ -72,7 +72,7 @@ class RobotsCache:
         self._lock = threading.Lock()
 
     def get(self, origin: str, fetcher: Callable[[str], str | None]) -> _Rules:
-        """origin like https://example.com — fetcher(url)->text or None."""
+        """origin like https://example.com - fetcher(url)->text or None."""
         with self._lock:
             hit = self._cache.get(origin)
             if hit and (time.time() - hit[0]) < self.ttl:
