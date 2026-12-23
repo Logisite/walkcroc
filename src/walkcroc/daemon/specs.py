@@ -322,6 +322,7 @@ domain_time_budget = 120
 delay_seconds = 0.8
 max_domains_per_cycle = 40
 graph_expand_depth = 0
+respect_robots = true
 
 [browser]
 browser_workers = 3

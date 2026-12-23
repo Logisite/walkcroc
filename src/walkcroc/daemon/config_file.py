@@ -45,6 +45,7 @@ class CrawlCfg(_Strict):
     max_domains_per_cycle: int | None = Field(default=None, ge=1, le=10_000)
     graph_expand_depth: int | None = Field(default=None, ge=0, le=10)
     http_transport: Literal["httpx", "curl_cffi"] | None = None
+    respect_robots: bool | None = None
 
 
 class CloneCfg(_Strict):
