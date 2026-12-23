@@ -160,7 +160,7 @@ def _serve_main(
     mode: str,
     lock_fd: int | None = None,
 ) -> int:
-    reaped = lifecycle.reap_orphans()
+    reaped = lifecycle.reap_orphans(state_path)
     if reaped:
         lifecycle.append_event(
             event_log_path(state_path),

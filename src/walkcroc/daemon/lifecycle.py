@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import secrets
+import signal
 import socket
 import threading
 import time
@@ -180,28 +181,38 @@ def _rotate(log_path: Path, max_bytes: int = 10_000_000, keep: int = 3) -> None:
     log_path.replace(log_path.with_suffix(".jsonl.1"))
 
 
-def reap_orphans(
-    patterns: tuple[str, ...] = ("camoufox", "walkcroc.cli"),
-) -> list[int]:
-    """Terminate orphaned (ppid 1) process groups matching daemon patterns."""
-    import os
-    import signal
+_ORPHAN_PATTERNS = ("camoufox", "camoucat", "walkcroc.cli")
 
+
+def reap_orphans(state_dir: Path) -> list[int]:
+    """Terminate leftovers of this instance's dead process group.
+
+    Only processes whose group id is the pid recorded in the state's
+    service registry are touched, and only when their command line names
+    a daemon or browser process. Another walkcroc instance on the same
+    machine (a test daemon, or a production daemon) has its own group and
+    is never reaped.
+    """
+    info = read_service_info(state_dir)
+    leader = info.get("pid") if info else None
+    if not isinstance(leader, int):
+        return []
+    myself = os.getpid()
     reaped: list[int] = []
     for stat_file in Path("/proc").glob("[0-9]*/stat"):
-        pid = ppid = -1
+        pid = pgrp = -1
         cmdline = ""
         with suppress(Exception):
-            parts = stat_file.read_text().split()
-            pid, ppid = int(parts[0]), int(parts[3])
+            parts = stat_file.read_text(encoding="utf-8").split()
+            pid, pgrp = int(parts[0]), int(parts[4])
             cmdline = (
                 (stat_file.parent / "cmdline").read_bytes().decode(errors="ignore")
             )
-        if ppid != 1 or pid == os.getpid() or not cmdline:
+        if pid == myself or pgrp != leader or not cmdline:
             continue
-        if not any(pat in cmdline for pat in patterns):
+        if not any(pattern in cmdline for pattern in _ORPHAN_PATTERNS):
             continue
         with suppress(ProcessLookupError, PermissionError):
-            os.killpg(os.getpgid(pid), signal.SIGTERM)
+            os.kill(pid, signal.SIGTERM)
             reaped.append(pid)
     return reaped

@@ -301,7 +301,7 @@ def test_damaged_db_refuses_daemon_startup(tmp_path: Path) -> None:
     out.mkdir(parents=True)
     (out / "graph.db").write_bytes(b"this is not a sqlite database")
     state = tmp_path / "state"
-    assert serve(out_dir=out, state_dir=state) == 2
+    assert serve(out_dir=out, state_dir=state, port=0) == 2
     events = [
         json.loads(line)
         for line in (state / "logs" / "walkcroc.jsonl").read_text().splitlines()
