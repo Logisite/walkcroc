@@ -15,6 +15,7 @@ from sqlalchemy.sql import Select
 
 from walkcroc.kernel.config import PLACEHOLDER_DOMAINS
 from walkcroc.kernel.graph import GraphDB
+from walkcroc.kernel.graph.analysis import domain_signals
 from walkcroc.kernel.graph.kinds import classify_email
 from walkcroc.kernel.graph.models import Edge, Node
 
@@ -209,24 +210,32 @@ def prioritise(
 ) -> list[str]:
     """Order pending domains by expected email yield.
 
-    Score: graph degree (edges touching the domain node) is the strongest
-    cheap signal; previously-discovered domains with maintainer/
-    contributor edges rank above cold seeds. Ties break alphabetically
-    for determinism (same order every cycle unless the graph changed).
-    One pass over email nodes + one degree query, not one scan per domain.
+    Score blends the structural signals with the analysis layer: graph
+    degree and found emails stay the base, and global PageRank plus
+    community size (graph analysis) rank structurally central domains
+    above raw degree alone. Ties break alphabetically for determinism
+    (same order every cycle unless the graph changed). One email pass,
+    one degree query and one analysis snapshot, not one scan per domain.
     """
     if graph is None or not domains:
         return sorted(domains)
     wanted = {d.lower().removeprefix("www.").split(":")[0] for d in domains}
     try:
         degree, email_count = _graph_scores(graph, wanted)
+        signals = domain_signals(graph)
     except Exception as exc:
         log.warning("prioritise degraded to alphabetical: %s", exc)
         return sorted(domains)
-    scored: list[tuple[int, str]] = []
+    scored: list[tuple[float, str]] = []
     for d in domains:
         key = d.lower().removeprefix("www.").split(":")[0]
-        score = degree.get(key, 0) + 2 * email_count.get(key, 0)
+        signal = signals.get(key, {})
+        score = (
+            degree.get(key, 0)
+            + 2 * email_count.get(key, 0)
+            + 1000.0 * signal.get("pagerank", 0.0)
+            + signal.get("community", 0.0)
+        )
         scored.append((-score, d))
     scored.sort()
     return [d for _, d in scored]
@@ -334,6 +343,14 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict[st
             session, seed_domains
         )
     after = graph.stats()
+    analysis: dict[str, Any] = {}
+    with contextlib.suppress(Exception):
+        from walkcroc.kernel.graph.analysis import label_communities, merge_candidates
+
+        analysis = {
+            "merge_candidates": merge_candidates(graph, limit=10),
+            "label_inference": label_communities(graph, limit=10),
+        }
     report = {
         "ts": time.time(),
         "before": before,
@@ -343,6 +360,7 @@ def reorganise(graph: GraphDB, seed_domains: set[str], out_dir: Path) -> dict[st
         "pruned_generic": pruned_generic,
         "reclassified": reclassified,
         "seed_domains": len(seed_domains),
+        "analysis": analysis,
     }
     with contextlib.suppress(Exception):
         (out_dir / "reorg-report.json").write_text(

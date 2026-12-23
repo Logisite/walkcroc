@@ -53,6 +53,15 @@ def _parser() -> argparse.ArgumentParser:
     pagerank_p.add_argument("--top", type=int, default=20)
     comm_p = sub.add_parser("communities")
     comm_p.add_argument("--limit", type=int, default=20)
+    bridges_p = sub.add_parser("bridges")
+    bridges_p.add_argument("--top", type=int, default=20)
+    cores_p = sub.add_parser("cores")
+    cores_p.add_argument("--limit", type=int, default=100)
+    influence_p = sub.add_parser("influence")
+    influence_p.add_argument("--top", type=int, default=20)
+    cliques_p = sub.add_parser("cliques")
+    cliques_p.add_argument("--k", type=int, default=3)
+    cliques_p.add_argument("--limit", type=int, default=20)
     path_p = sub.add_parser("path")
     path_p.add_argument("from_label")
     path_p.add_argument("to_label")
@@ -166,6 +175,14 @@ def _dispatch_graph(client: Client, args: argparse.Namespace) -> int:
         _print(client.pagerank(args.label, args.kind or None, args.top))
     elif args.command == "communities":
         _print(client.communities(args.limit))
+    elif args.command == "bridges":
+        _print(client.bridges(args.top))
+    elif args.command == "cores":
+        _print(client.cores(args.limit))
+    elif args.command == "influence":
+        _print(client.influence(args.top))
+    elif args.command == "cliques":
+        _print(client.cliques(args.k, args.limit))
     elif args.command == "path":
         _print(
             client.graph_path(
@@ -190,6 +207,10 @@ _HANDLERS: dict[str, Callable[[Client, argparse.Namespace], int]] = {
     "neighbors": _dispatch_graph,
     "pagerank": _dispatch_graph,
     "communities": _dispatch_graph,
+    "bridges": _dispatch_graph,
+    "cores": _dispatch_graph,
+    "influence": _dispatch_graph,
+    "cliques": _dispatch_graph,
     "path": _dispatch_graph,
 }
 

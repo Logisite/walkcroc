@@ -25,7 +25,11 @@ from walkcroc.daemon.api.state import DaemonState, event_log_path
 from walkcroc.daemon.api.today import today_block
 from walkcroc.daemon.api.version import VERSION
 from walkcroc.kernel.graph import GraphDB
+from walkcroc.kernel.graph.analysis import bridges as graph_bridges
+from walkcroc.kernel.graph.analysis import cliques as graph_cliques
 from walkcroc.kernel.graph.analysis import communities as graph_communities
+from walkcroc.kernel.graph.analysis import cores as graph_cores
+from walkcroc.kernel.graph.analysis import influence as graph_influence
 from walkcroc.kernel.graph.analysis import personalized_pagerank
 from walkcroc.kernel.graph.analysis import shortest_path as graph_shortest_path
 
@@ -201,6 +205,32 @@ def _install_read_routes(app: FastAPI, state: DaemonState) -> None:
                 content={"error": "not_found", "from": from_label, "to": to_label},
             )
         return JSONResponse(status_code=200, content=found)
+
+    @app.get("/api/graph/bridges")
+    def graph_bridges_ep(request: Request, top: int = 20) -> dict[str, object]:
+        _require_auth(state, request)
+        graph = state.graph or GraphDB(state.out_dir / "graph.db")
+        return graph_bridges(graph, max(1, min(200, top)))
+
+    @app.get("/api/graph/cores")
+    def graph_cores_ep(request: Request, limit: int = 100) -> dict[str, object]:
+        _require_auth(state, request)
+        graph = state.graph or GraphDB(state.out_dir / "graph.db")
+        return graph_cores(graph, max(1, min(1000, limit)))
+
+    @app.get("/api/graph/influence")
+    def graph_influence_ep(request: Request, top: int = 20) -> dict[str, object]:
+        _require_auth(state, request)
+        graph = state.graph or GraphDB(state.out_dir / "graph.db")
+        return graph_influence(graph, max(1, min(200, top)))
+
+    @app.get("/api/graph/cliques")
+    def graph_cliques_ep(
+        request: Request, k: int = 3, limit: int = 20
+    ) -> dict[str, object]:
+        _require_auth(state, request)
+        graph = state.graph or GraphDB(state.out_dir / "graph.db")
+        return graph_cliques(graph, max(2, min(10, k)), max(1, min(200, limit)))
 
     @app.get("/api/tree")
     def tree(request: Request, domain: str = "") -> dict[str, object]:

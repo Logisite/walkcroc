@@ -4,9 +4,9 @@
 
 **Blocked by:** 29
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Components + link-prediction merge candidates emitted by reorg with scores
-- [ ] Label propagation classifies remaining unlabelled email/person nodes (measured against deposit kinds)
-- [ ] Scheduler ranking uses PageRank/community signals; before/after domain order recorded on a fixture graph
-- [ ] Betweenness, k-core, eigenvector, clique percolation exposed as CLI/API analysis queries
+- [x] Components + link-prediction merge candidates emitted by reorg with scores
+- [x] Label propagation classifies remaining unlabelled email/person nodes (measured against deposit kinds)
+- [x] Scheduler ranking uses PageRank/community signals; before/after domain order recorded on a fixture graph
+- [x] Betweenness, k-core, eigenvector, clique percolation exposed as CLI/API analysis queries

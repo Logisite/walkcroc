@@ -112,6 +112,18 @@ class Client:
     def communities(self, limit: int = 20) -> dict[str, Any]:
         return self._analysis_get(f"/api/graph/communities?limit={limit}")
 
+    def bridges(self, top: int = 20) -> dict[str, Any]:
+        return self._analysis_get(f"/api/graph/bridges?top={top}")
+
+    def cores(self, limit: int = 100) -> dict[str, Any]:
+        return self._analysis_get(f"/api/graph/cores?limit={limit}")
+
+    def influence(self, top: int = 20) -> dict[str, Any]:
+        return self._analysis_get(f"/api/graph/influence?top={top}")
+
+    def cliques(self, k: int = 3, limit: int = 20) -> dict[str, Any]:
+        return self._analysis_get(f"/api/graph/cliques?k={k}&limit={limit}")
+
     def graph_path(
         self,
         from_label: str,

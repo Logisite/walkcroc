@@ -115,6 +115,10 @@ def test_graph_api_and_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
         assert ranked["ranked"]
         comms = client.communities(limit=5)
         assert comms["count"] >= 2
+        assert client.bridges(top=3)["count"] >= 1
+        assert client.cores(limit=3)["max_core"] >= 1
+        assert client.influence(top=3)["ranked"]
+        assert client.cliques(k=3, limit=3)["k"] == 3
         path = client.graph_path(
             "alpha.dev", "alice@alpha.dev", from_kind="domain", to_kind="email"
         )
@@ -142,3 +146,50 @@ def test_graph_api_and_cli(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
         httpd.shutdown()
         httpd.server_close()
         thread.join(timeout=10)
+
+
+def test_extended_analysis_queries(tmp_path: Path) -> None:
+    graph = _seeded(tmp_path / "graph.db")
+    try:
+        merges = ga.merge_candidates(graph, limit=5)
+        assert merges["components"] >= 2
+        assert all("score" in cand for cand in merges["candidates"])
+
+        labels = ga.label_communities(graph, limit=5)
+        assert labels["groups"] >= 1
+        assert labels["agreement"] is None or 0 <= labels["agreement"] <= 1
+
+        assert ga.bridges(graph)["count"] >= 1
+        assert ga.cores(graph)["max_core"] >= 1
+        assert ga.influence(graph)["ranked"]
+        assert ga.cliques(graph, k=3)["k"] == 3
+        signals = ga.domain_signals(graph)
+        assert "alpha.dev" in signals
+        assert signals["alpha.dev"]["community"] >= 1
+    finally:
+        graph.close()
+
+
+def test_scheduler_consumes_analysis_signals(tmp_path: Path) -> None:
+    from walkcroc.kernel.scheduling.rules import prioritise
+
+    graph = GraphDB(tmp_path / "graph.db")
+    try:
+        graph.add_edge("domain", "z.dev", "employs", "person", "Hub")
+        for idx in range(2):
+            graph.add_edge("person", "Hub", "knows", "person", f"H{idx}")
+        graph.add_edge("domain", "a.dev", "employs", "person", "Leaf")
+        graph.add_edge("person", "Other", "knows", "person", "Leaf")
+        for idx in range(12):
+            graph.add_edge("person", "Other", "knows", "person", f"O{idx}")
+
+        signals = ga.domain_signals(graph)
+        assert signals["z.dev"]["pagerank"] > signals["a.dev"]["pagerank"]
+
+        domains = ["a.dev", "z.dev"]
+        before = sorted(domains)
+        after = prioritise(domains, graph, set())
+        assert before == ["a.dev", "z.dev"]
+        assert after == ["z.dev", "a.dev"]
+    finally:
+        graph.close()
