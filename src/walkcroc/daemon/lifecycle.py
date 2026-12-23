@@ -8,6 +8,8 @@ import os
 import secrets
 import signal
 import socket
+import subprocess
+import sys
 import threading
 import time
 from contextlib import suppress
@@ -142,6 +144,31 @@ def write_service_info(state_dir: Path, info: dict[str, Any]) -> None:
     tmp = state_dir / "service.tmp"
     tmp.write_text(json.dumps(info, default=str), encoding="utf-8")
     tmp.replace(state_dir / "service.json")
+
+
+def start_service(state_dir: Path, out_dir: Path, port: int) -> None:
+    """Spawn a detached serve process for this state dir."""
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    argv = [
+        sys.executable,
+        "-m",
+        "walkcroc.cli",
+        "--state-dir",
+        str(state_dir),
+        "serve",
+        "--out-dir",
+        str(out),
+        "--port",
+        str(port),
+    ]
+    with (out / "walkcroc-daemon.log").open("a", encoding="utf-8") as log:
+        subprocess.Popen(
+            argv,
+            start_new_session=True,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
 
 
 def read_service_info(state_dir: Path) -> dict[str, Any] | None:

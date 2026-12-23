@@ -75,6 +75,9 @@ select = [
 # composed from fixed internal builders (interpreter, module, verb).
 "src/walkcroc/daemon/supervisor.py" = ["S603"]
 
+# The service launcher detaches the daemon with a fixed argv and no shell.
+"src/walkcroc/daemon/lifecycle.py" = ["S603"]
+
 # Browser pool workers each hold one process-global browser by design;
 # the fork initializer and respawn path are the only writers.
 "src/walkcroc/slices/browser_walk/pool.py" = ["PLW0603"]

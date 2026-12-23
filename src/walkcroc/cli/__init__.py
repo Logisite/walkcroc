@@ -82,6 +82,12 @@ def _parser() -> argparse.ArgumentParser:
     plan_p.add_argument("file", type=Path)
     sub.add_parser("status")
     sub.add_parser("stop")
+    start_p = sub.add_parser("start")
+    start_p.add_argument("--out-dir", type=Path, default=_default_out_dir())
+    start_p.add_argument("--port", type=int, default=6799)
+    restart_p = sub.add_parser("restart")
+    restart_p.add_argument("--out-dir", type=Path, default=_default_out_dir())
+    restart_p.add_argument("--port", type=int, default=6799)
     return parser
 
 
@@ -144,6 +150,35 @@ def _cmd_stop(client: Client, _args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_start(client: Client, args: argparse.Namespace) -> int:
+    from walkcroc.daemon import lifecycle
+
+    if client.running():
+        _print({"started": False, "reason": "already_running"})
+        return 0
+    lifecycle.start_service(client.state_dir, args.out_dir, args.port)
+    _print({"started": True, "out_dir": str(args.out_dir), "port": args.port})
+    return 0
+
+
+def _cmd_restart(client: Client, args: argparse.Namespace) -> int:
+    from walkcroc.daemon import lifecycle
+
+    stopped = False
+    if client.running():
+        try:
+            client.stop()
+        except ClientError:
+            _stop_fallback(client.state_dir)
+        deadline = time.monotonic() + 120
+        while client.running() and time.monotonic() < deadline:
+            time.sleep(0.2)
+        stopped = True
+    lifecycle.start_service(client.state_dir, args.out_dir, args.port)
+    _print({"restarted": True, "stopped": stopped, "port": args.port})
+    return 0
+
+
 def _cmd_status(client: Client, _args: argparse.Namespace) -> int:
     _print(client.status())
     return 0
@@ -199,6 +234,8 @@ _HANDLERS: dict[str, Callable[[Client, argparse.Namespace], int]] = {
     "tree": _cmd_tree,
     "export": _cmd_export,
     "stop": _cmd_stop,
+    "start": _cmd_start,
+    "restart": _cmd_restart,
     "status": _cmd_status,
     "plan": _cmd_plan,
     "watch": _cmd_watch,
