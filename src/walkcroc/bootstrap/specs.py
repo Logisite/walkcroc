@@ -35,9 +35,9 @@ def spec_quanta(
     ctx: SliceContext, spec: Spec, domains: list[str]
 ) -> list[tuple[str, Any]]:
     pieces: list[tuple[str, Any]] = []
+    pieces.extend(browser_clone_pieces(ctx, spec, domains))
     if spec.behaviours.get("http"):
         pieces.extend(http_pieces(ctx, spec, domains))
-    pieces.extend(browser_clone_pieces(ctx, spec, domains))
     pieces.extend(intel_pieces(ctx, spec, domains))
     return pieces
 
