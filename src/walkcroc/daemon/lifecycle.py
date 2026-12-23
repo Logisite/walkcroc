@@ -54,9 +54,9 @@ class InstanceLock:
         fd is gone.
         """
         if self._fh is not None:
+            fh, self._fh = self._fh, None
             with suppress(OSError):
-                os.close(self._fh.fileno())
-            self._fh = None
+                fh.close()
 
     def __exit__(self, *exc: object) -> None:
         if self._fh is not None:
