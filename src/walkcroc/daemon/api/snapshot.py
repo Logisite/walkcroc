@@ -12,7 +12,7 @@ from walkcroc.kernel.frontier import Frontier
 from walkcroc.kernel.graph import GraphDB
 
 if TYPE_CHECKING:
-    from walkcroc.daemon.app.state import DaemonState
+    from walkcroc.daemon.api.state import DaemonState
 
 
 def _recent_failures(out_dir: Path, limit: int = 20) -> list[dict[str, Any]]:

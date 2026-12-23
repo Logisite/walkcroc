@@ -13,17 +13,17 @@ from fastapi.responses import JSONResponse
 from starlette.responses import Response
 
 from walkcroc.daemon import lifecycle, policy
-from walkcroc.daemon.app.payloads import (
+from walkcroc.daemon.api.payloads import (
     HealthOut,
     PlanRequest,
     emails_payload,
     plan_payload,
     tree_payload,
 )
-from walkcroc.daemon.app.snapshot import snapshot, spec_summaries
-from walkcroc.daemon.app.state import DaemonState, event_log_path
-from walkcroc.daemon.app.today import today_block
-from walkcroc.daemon.app.version import VERSION
+from walkcroc.daemon.api.snapshot import snapshot, spec_summaries
+from walkcroc.daemon.api.state import DaemonState, event_log_path
+from walkcroc.daemon.api.today import today_block
+from walkcroc.daemon.api.version import VERSION
 from walkcroc.kernel.graph import GraphDB
 from walkcroc.kernel.graph.analysis import communities as graph_communities
 from walkcroc.kernel.graph.analysis import personalized_pagerank

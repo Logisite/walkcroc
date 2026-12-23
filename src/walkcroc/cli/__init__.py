@@ -85,7 +85,7 @@ def _print(payload: object) -> None:
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "serve":
-        from walkcroc.daemon.app import serve
+        from walkcroc.daemon.serve import serve
 
         return serve(
             out_dir=args.out_dir,

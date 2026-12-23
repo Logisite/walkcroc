@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING
 
 from walkcroc.bootstrap import checkpoint
 from walkcroc.daemon import lifecycle
-from walkcroc.daemon.app.server import DaemonHTTPServer, create_server
-from walkcroc.daemon.app.state import event_log_path
+from walkcroc.daemon.api.server import DaemonHTTPServer, create_server
+from walkcroc.daemon.api.state import event_log_path
 from walkcroc.daemon.browser_fleet import BrowserFleet
 from walkcroc.daemon.migrator import run_migrations as schema_migrate
 from walkcroc.daemon.specs import SpecRegistry

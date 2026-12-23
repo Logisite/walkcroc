@@ -11,7 +11,7 @@ from walkcroc.kernel.frontier import Frontier
 from walkcroc.kernel.graph import GraphDB
 
 if TYPE_CHECKING:
-    from walkcroc.daemon.app.state import DaemonState
+    from walkcroc.daemon.api.state import DaemonState
     from walkcroc.daemon.specs import Spec
 
 

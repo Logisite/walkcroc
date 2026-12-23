@@ -12,7 +12,13 @@ from typing import Any, cast
 
 from walkcroc.bootstrap import run_cycle
 from walkcroc.daemon import lifecycle
-from walkcroc.daemon.app.boot import (
+from walkcroc.daemon.api.server import DaemonHTTPServer
+from walkcroc.daemon.api.state import (
+    default_out_dir,
+    default_state_dir,
+    event_log_path,
+)
+from walkcroc.daemon.boot import (
     fail_start,
     final_checkpoint,
     install_signal_handlers,
@@ -20,12 +26,6 @@ from walkcroc.daemon.app.boot import (
     run_migrations,
     start_fleet,
     start_server,
-)
-from walkcroc.daemon.app.server import DaemonHTTPServer
-from walkcroc.daemon.app.state import (
-    default_out_dir,
-    default_state_dir,
-    event_log_path,
 )
 from walkcroc.daemon.browser_fleet import BrowserFleet
 from walkcroc.daemon.specs import SpecRegistry, desired_mode
