@@ -94,6 +94,7 @@ class CrawlConfig:
     )
     browser_batch_pages: int = 20  # queued pages per browser quantum
     browser_max_batches: int = 25  # browser batches per cycle (lane fairness)
+    browser_drainer: bool = False  # daemon owns the queue in a drainer thread
     min_free_mb: int = 500  # disk guard: pause cycles below this free space
     proxy_endpoints: list[dict[str, str]] = field(default_factory=list)
     browser_profiles: list[dict[str, Any]] = field(default_factory=list)

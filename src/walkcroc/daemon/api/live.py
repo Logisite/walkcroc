@@ -33,6 +33,7 @@ class DaemonState:
     restart_required: list[str] = field(default_factory=list)
     mode: str = "cycle"
     timezone: str = "UTC"
+    browser_drain: dict[str, object] = field(default_factory=dict)
     specs_registry: SpecRegistry | None = None
 
     def close_handles(self) -> None:

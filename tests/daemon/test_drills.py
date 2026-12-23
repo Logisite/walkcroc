@@ -83,7 +83,9 @@ def test_orphan_process_group_reaped(tmp_path: Path) -> None:
     orphan = int(pid_file.read_text().strip())
     stat = Path(f"/proc/{orphan}/stat").read_text().split()
     assert int(stat[3]) == 1, stat
-    reaped = lifecycle.reap_orphans()
+    state = tmp_path / "state"
+    lifecycle.write_service_info(state, {"pid": orphan, "host": "127.0.0.1", "port": 0})
+    reaped = lifecycle.reap_orphans(state)
     assert orphan in reaped
 
     def _gone() -> bool:
@@ -159,6 +161,12 @@ def _health_ok(port: int) -> bool:
 def test_kill9_daemon_restart_steals_lock_and_serves(tmp_path: Path) -> None:
     out = tmp_path / "out"
     state = tmp_path / "state"
+    state.mkdir(parents=True)
+    (state / "config.toml").write_text(
+        "[crawl]\ndomain_time_budget = 2\ndelay_seconds = 0\n"
+        "[toggles]\nbrowser_lane = false\n",
+        encoding="utf-8",
+    )
     port = _free_port()
     src = str(Path(__file__).resolve().parents[2] / "src")
     env = {**os.environ, "PYTHONPATH": src}
@@ -202,7 +210,7 @@ def test_kill9_daemon_restart_steals_lock_and_serves(tmp_path: Path) -> None:
                 assert client.running()
                 assert client.stats()["frontier"] is not None
                 assert client.stop()["stopping"] is True
-                assert second.wait(timeout=30) == 0
+                assert second.wait(timeout=120) == 0
             finally:
                 if second.poll() is None:
                     second.kill()

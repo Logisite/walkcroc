@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -27,10 +28,20 @@ from walkcroc.daemon.boot import (
     start_fleet,
     start_server,
 )
+from walkcroc.daemon.browser_drain import BrowserDrainer
 from walkcroc.daemon.browser_fleet import BrowserFleet
 from walkcroc.daemon.specs import SpecRegistry, desired_mode
 from walkcroc.daemon.supervisor import ConfigWatcher, Supervisor
 from walkcroc.kernel.config import CrawlConfig
+
+
+def _publish_drain(
+    server: DaemonHTTPServer,
+) -> Callable[[dict[str, Any]], None]:
+    def publish(stats: dict[str, Any]) -> None:
+        server.daemon_state.browser_drain = stats
+
+    return publish
 
 
 def _serve_loop(
@@ -38,6 +49,7 @@ def _serve_loop(
     watcher: ConfigWatcher,
     supervisor: Supervisor,
     fleet: BrowserFleet | None,
+    drainer: BrowserDrainer | None,
     cfg: CrawlConfig,
     out: Path,
     state_path: Path,
@@ -63,6 +75,8 @@ def _serve_loop(
     finally:
         live.phase = "stopping"
         watcher.join()
+        if drainer is not None:
+            drainer.join(timeout=10.0)
         report = supervisor.terminate_all(timeout=10.0)
         server.shutdown()
         server.server_close()
@@ -88,7 +102,12 @@ def _launch(
     mode: str,
     lock_fd: int | None = None,
 ) -> tuple[
-    DaemonHTTPServer, ConfigWatcher, Supervisor, BrowserFleet | None, threading.Event
+    DaemonHTTPServer,
+    ConfigWatcher,
+    Supervisor,
+    BrowserFleet | None,
+    BrowserDrainer | None,
+    threading.Event,
 ]:
     token = lifecycle.issue_token(state_path)
     lifecycle.write_service_info(
@@ -122,6 +141,22 @@ def _launch(
         if lock_fd is not None:
             inherited.append(lock_fd)
         fleet.set_close_fds(inherited)
+    drainer = None
+    if fleet is not None:
+        live = server.daemon_state
+        drainer = BrowserDrainer(
+            out,
+            cfg,
+            live.frontier,
+            live.graph,
+            fleet,
+            stop,
+            event_log=event_log_path(state_path),
+            on_stats=_publish_drain(server),
+            limit=int(cfg.browser_batch_pages),
+        )
+        cfg.browser_drainer = True
+        drainer.start()
     lifecycle.append_event(
         event_log_path(state_path),
         "daemon.ready",
@@ -146,7 +181,7 @@ def _launch(
         on_applied=_on_applied,
     )
     watcher.start()
-    return server, watcher, supervisor, fleet, stop
+    return server, watcher, supervisor, fleet, drainer, stop
 
 
 def _serve_main(
@@ -184,7 +219,7 @@ def _serve_main(
     )
     if registry is not None:
         registry.start()
-    server, watcher, supervisor, fleet, stop = _launch(
+    server, watcher, supervisor, fleet, drainer, stop = _launch(
         cfg, out, state_path, host, port, stop, registry, resolved_mode, lock_fd
     )
     _serve_loop(
@@ -192,6 +227,7 @@ def _serve_main(
         watcher,
         supervisor,
         fleet,
+        drainer,
         cfg,
         out,
         state_path,

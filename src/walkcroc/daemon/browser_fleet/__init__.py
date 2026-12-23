@@ -53,6 +53,7 @@ class BrowserFleet:
         self._counted_dead: dict[int, int] = {}
         self._last_result_at: dict[int, float] = {}
         self._inflight = False
+        self._map_lock = threading.Lock()
         self._recycle_seq = 0
         self.heartbeat_timeout = heartbeat_timeout
         self._next_respawn: dict[int, float] = {}
@@ -177,6 +178,14 @@ class BrowserFleet:
             }
 
     def map_tasks(
+        self,
+        tasks: Sequence[Task],
+        stop: threading.Event,
+    ) -> list[list[dict[str, Any]]] | None:
+        with self._map_lock:
+            return self._map_tasks_locked(tasks, stop)
+
+    def _map_tasks_locked(
         self,
         tasks: Sequence[Task],
         stop: threading.Event,

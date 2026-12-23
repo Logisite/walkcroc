@@ -119,7 +119,7 @@ def browser_clone_pieces(
 
     beh = spec.behaviours
     pieces: list[tuple[str, Any]] = []
-    if beh.get("browser"):
+    if beh.get("browser") and not getattr(ctx.config, "browser_drainer", False):
         pieces.extend(browser_quanta(ctx, domains or None))
     if beh.get("clone"):
         orgs_raw = spec.caps.get("clone_orgs")

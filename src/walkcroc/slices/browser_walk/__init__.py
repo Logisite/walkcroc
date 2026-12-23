@@ -21,6 +21,7 @@ __all__ = [
     "browser_ready",
     "collect",
     "deep_walk",
+    "drain_batch",
     "fetch_browser_module",
     "merge_queue",
     "open_browser",
@@ -337,7 +338,7 @@ def collect(ctx: SliceContext) -> SliceResult:
     return result
 
 
-def _batch_drain(
+def drain_batch(
     ctx: SliceContext, limit: int, domains: list[str] | None = None
 ) -> SliceResult:
     result = SliceResult()
@@ -365,7 +366,7 @@ def quanta(
         and batches < max_batches
     ):
         batches += 1
-        yield "browser", (lambda: _batch_drain(ctx, limit, domains))
+        yield "browser", (lambda: drain_batch(ctx, limit, domains))
     deep_all = list(ctx.deep_domains)
     if domains is not None:
         wanted = set(domains)
