@@ -109,6 +109,20 @@ class Frontier:
         with self._lock, Session(self._engine) as session:
             return [row[0] for row in session.execute(stmt).all()]
 
+    def known_domain(self, domain: str) -> bool:
+        """True when domain or any parent of it is a registered domain."""
+        host = domain.lower().removeprefix("www.").rstrip("/").split(":")[0]
+        parts = host.split(".")
+        for cut in range(len(parts) - 1):
+            if self.domain_status(".".join(parts[cut:])) is not None:
+                return True
+        return False
+
+    def all_domains(self, limit: int = 100_000) -> list[str]:
+        stmt = select(Domain.domain).order_by(Domain.domain).limit(int(limit))
+        with self._lock, Session(self._engine) as session:
+            return [str(row[0]) for row in session.execute(stmt).all()]
+
     def domain_status(self, domain: str) -> str | None:
         with self._lock, Session(self._engine) as session:
             row = session.execute(

@@ -59,3 +59,24 @@ def test_direct_graph_writes_stamp_fallback_kind(ctx: SliceContext) -> None:
     assert dist.get("unclassified", 0) == 0
     assert dist.get("third_party", 0) == 1
     assert dist.get("personal_freemail", 0) == 1
+
+
+def test_deposit_personal_for_registered_non_seed_domain(ctx: SliceContext) -> None:
+    ctx.frontier.register_domains(["discovered.dev"])
+    assert ctx.deposit_email("matej@discovered.dev", "https://discovered.dev/team")
+    node = ctx.graph.neighborhood("matej@discovered.dev")
+    assert node is not None
+    assert node["props"]["kind"] == "personal"
+
+
+def test_deposit_third_party_for_unregistered_domain(ctx: SliceContext) -> None:
+    assert ctx.deposit_email("x@unknown.dev", "https://example.dev/about")
+    node = ctx.graph.neighborhood("x@unknown.dev")
+    assert node is not None
+    assert node["props"]["kind"] == "third_party"
+
+
+def test_known_domain_matches_subdomain_of_registered(ctx: SliceContext) -> None:
+    ctx.frontier.register_domains(["parent.dev"])
+    assert ctx.frontier.known_domain("mail.parent.dev")
+    assert not ctx.frontier.known_domain("unrelated.dev")

@@ -45,6 +45,7 @@ class SliceContext:
     processes: set[subprocess.Popen[str]] = field(default_factory=set)
     browser_fleet: BrowserFleetPort | None = None
     metrics: dict[str, Any] = field(default_factory=dict)
+    _known_cache: dict[str, bool] = field(default_factory=dict, repr=False)
 
     def close(self) -> None:
         self.frontier.close()
@@ -60,7 +61,7 @@ class SliceContext:
         email = email.lower()
         if is_junk_email(email):
             return False
-        kind = reclassify(email, self.seeds)
+        kind = reclassify(email, self._targets_for(email))
         if kind in ("generic", "placeholder"):
             return False
         email_props = {"kind": kind}
@@ -84,6 +85,21 @@ class SliceContext:
             dst_props=email_props,
         )
         return True
+
+    def _targets_for(self, email: str) -> set[str]:
+        """Seeds plus the frontier-registered domain of this address.
+
+        Registered-but-not-seed domains (found by expansion) are targets
+        too: their people's mailboxes are personal, not third-party.
+        """
+        domain = email.partition("@")[2].rstrip(".")
+        known = self._known_cache.get(domain)
+        if known is None:
+            known = self.frontier.known_domain(domain)
+            self._known_cache[domain] = known
+        if known:
+            return self.seeds | {domain}
+        return self.seeds
 
     def log_failure(
         self, lane: str, url: str, error: str, domain: str = "", attempt: int = 1

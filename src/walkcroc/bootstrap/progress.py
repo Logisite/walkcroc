@@ -41,6 +41,11 @@ def maybe_reorganise(ctx: SliceContext, seeds: set[str]) -> None:
     if not getattr(ctx.config, "reorganise_each_cycle", False):
         return
     normalised = {s.lower().removeprefix("www.").rstrip("/") for s in seeds if s}
+    normalised |= {
+        d.lower().removeprefix("www.").rstrip("/")
+        for d in ctx.frontier.all_domains()
+        if d
+    }
     if not normalised:
         return
     with suppress(Exception):
