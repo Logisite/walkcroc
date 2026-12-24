@@ -1028,6 +1028,24 @@ wheels = [
 ]
 
 [[package]]
+name = "pdf-oxide"
+version = "0.3.80"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/d1/cd/1f1d201316cbdee875c9d98a2ad4c5ddf14fa93d43a3ce3b557f46cfd975/pdf_oxide-0.3.80.tar.gz", hash = "sha256:e5441db7b255b50be0c976616860dbad94671bb6331b9c92e8e3d8c52a2a6b79", size = 8383238, upload-time = "2026-12-24T02:31:58.981Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e7/d1/4aa288ac740193d56e2c4412f0521a7a22d0fce6652a4007a58a46d560ad/pdf_oxide-0.3.80-cp311-abi3-macosx_10_12_x86_64.whl", hash = "sha256:8777f0e607536b74353e7d3cfff6fce018677ae074da34b94e1be9ee7262b83e", size = 24716849, upload-time = "2026-12-24T02:31:32.591Z" },
+    { url = "https://files.pythonhosted.org/packages/27/7d/9aae841931f099278a657ea5fd952068d904bd76d71350d4c8dd62416d33/pdf_oxide-0.3.80-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:81e6b127acaa0256cd2e00023db41590400e1d16500fc18da2a98837cde84e90", size = 22609781, upload-time = "2026-12-24T02:31:35.747Z" },
+    { url = "https://files.pythonhosted.org/packages/82/10/4eab73b9d70237a8ee6fd553e9fca61d96b126fc9eebd083bd4144d38b57/pdf_oxide-0.3.80-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:3cdbc9e31d7707bc3f4d0105ce5ec33a53569a6694ca6caf65a76247a964313b", size = 23384538, upload-time = "2026-12-24T02:31:38.53Z" },
+    { url = "https://files.pythonhosted.org/packages/53/fa/299aea52b034a5ada090215a4c2f0e0343b22c316cd225389146d42b2b24/pdf_oxide-0.3.80-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:e9e3dba1a09e82d893dc1cf4b9b75d154fd0e198a88ddaadb9edce6167594046", size = 25689292, upload-time = "2026-12-24T02:31:40.954Z" },
+    { url = "https://files.pythonhosted.org/packages/04/00/9c6c33ee7e26513bed46aad87914565934e6d56740482c0b30905749060e/pdf_oxide-0.3.80-cp311-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:c655e733dfdc3a3f8f16aedcc5f7d3c20d1cef3b34de2c566a67dcac19470209", size = 23366443, upload-time = "2026-12-24T02:31:43.86Z" },
+    { url = "https://files.pythonhosted.org/packages/43/69/5e0afce2a981e0b85cba718b001961c799080a4caf14db3785e50aac5fee/pdf_oxide-0.3.80-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:ef5562bc7a5008f23de9ebf67c3f2c711a6eba8695d7de2eebb3764facc8f612", size = 25714239, upload-time = "2026-12-24T02:31:46.406Z" },
+    { url = "https://files.pythonhosted.org/packages/35/aa/eeeb4ee27e8b8e4e36b6f9979d45010d3015c7aba9fd0ceb0979add98168/pdf_oxide-0.3.80-cp311-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:5bea842b271990954197ba47ef25e090485cc4eb651873088d62e7201c4bd7a7", size = 23607753, upload-time = "2026-12-24T02:31:48.912Z" },
+    { url = "https://files.pythonhosted.org/packages/ef/7f/6e055c84a74c67927781585d6e4612956382a70333f2a9e26769c173dd59/pdf_oxide-0.3.80-cp311-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:c203bead0c9d80b2d92893abc3c96b944bb85c535b7fcae07bef08f98bcbd1d6", size = 25992907, upload-time = "2026-12-24T02:31:51.361Z" },
+    { url = "https://files.pythonhosted.org/packages/27/65/272f67e207fa04161a0b8de5f00a1b2005fcaa94e09ad47a22ea0e941fee/pdf_oxide-0.3.80-cp311-abi3-win_amd64.whl", hash = "sha256:509aaffb582f163615c3d90856e9f262e887844a40a6ab84d14767f8c1fadb4a", size = 26876889, upload-time = "2026-12-24T02:31:54.812Z" },
+    { url = "https://files.pythonhosted.org/packages/47/9e/a522d03ec314233be207ebea56212b2fcc929bdb4dae336af3602e3882d1/pdf_oxide-0.3.80-cp311-abi3-win_arm64.whl", hash = "sha256:2016822474a1d6b31e58b2c15910aecaf82b1d7806650e92e86ae1237d715c3d", size = 24169667, upload-time = "2026-12-24T02:31:57.062Z" },
+]
+
+[[package]]
 name = "platformdirs"
 version = "4.16.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1734,6 +1752,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "networkx" },
+    { name = "pdf-oxide" },
     { name = "protego" },
     { name = "pydantic" },
     { name = "selectolax" },
@@ -1762,6 +1781,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.168.0" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "networkx", specifier = ">=3.7" },
+    { name = "pdf-oxide", specifier = ">=0.3.80" },
     { name = "protego", specifier = ">=0.7.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "selectolax", specifier = ">=1.0.2" },

@@ -28,6 +28,8 @@ except Exception:  # pragma: no cover
     _curl_requests = None  # type: ignore[assignment]  # optional curl_cffi import
 
 from walkcroc.kernel.config import CrawlConfig
+from walkcroc.kernel.fetch.extract import extract_document
+from walkcroc.kernel.fetch.extract.pdf import is_pdf
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +44,7 @@ class FetchResult:
     status: int | None = None
     final_url: str = ""
     content_type: str = ""
+    body: bytes = b""
     text: str = ""
     truncated: bool = False
     attempts: int = 0
@@ -130,15 +133,16 @@ class Fetcher:
         if truncated:
             body = body[: self.cfg.max_bytes]
         status = int(resp.status_code)
+        content_type = str(resp.headers.get("Content-Type", ""))
+        readable = 200 <= status < 300 or status == 404
         return FetchResult(
             url=url,
             ok=200 <= status < 300,
             status=status,
             final_url=str(resp.url),
-            content_type=str(resp.headers.get("Content-Type", "")),
-            text=body.decode("utf-8", "ignore")
-            if (200 <= status < 300 or status == 404)
-            else "",
+            content_type=content_type,
+            body=body,
+            text=self._result_text(content_type, body) if readable else "",
             truncated=truncated,
             attempts=1,
             headers=dict(resp.headers),
@@ -180,9 +184,10 @@ class Fetcher:
                         time.sleep(delay)
                         continue
                     body, res.truncated = self._stream_body(resp)
+                    res.body = body
                     res.ok = 200 <= resp.status_code < 300
                     if res.ok or resp.status_code == 404:
-                        res.text = body.decode("utf-8", "ignore")
+                        res.text = self._result_text(res.content_type, body)
                     return res
             except (
                 httpx.TimeoutException,
@@ -211,7 +216,23 @@ class Fetcher:
         )
         return res
 
+    def _result_text(self, content_type: str, body: bytes) -> str:
+        # Transport only: PDFs carry bytes for the extract dispatch to
+        # parse exactly once; text stays empty rather than decoded garbage.
+        if is_pdf(content_type, body):
+            return ""
+        return body.decode("utf-8", "ignore")
+
     def fetch_text(self, url: str) -> str | None:
         """Convenience for robots.txt / sitemap fetches."""
         r = self.fetch(url)
-        return r.text if r.ok else None
+        if not r.ok:
+            return None
+        if is_pdf(r.content_type, r.body):
+            return extract_document(
+                r.content_type,
+                r.body,
+                "",
+                max_pdf_pages=int(getattr(self.cfg, "pdf_max_pages", 50)),
+            ).text
+        return r.text

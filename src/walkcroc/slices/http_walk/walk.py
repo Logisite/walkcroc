@@ -12,8 +12,8 @@ from typing import Any, TextIO
 from urllib.parse import urlparse
 
 from walkcroc.kernel.context import SliceContext
-from walkcroc.kernel.fetch.extract import PageExtraction, extract_from_html
-from walkcroc.kernel.fetch.fetcher import Fetcher
+from walkcroc.kernel.fetch.extract import PageExtraction, extract_document, is_pdf
+from walkcroc.kernel.fetch.fetcher import Fetcher, FetchResult
 from walkcroc.kernel.fetch.robots import RobotsCache
 from walkcroc.slices.http_walk.seeds import base_candidates, seed_urls
 
@@ -104,7 +104,7 @@ def _enqueue_links(
 def _handle_page(
     ctx: SliceContext,
     summary: DomainSummary,
-    text: str,
+    res: FetchResult,
     host: str,
     final_url: str,
     depth: int,
@@ -112,9 +112,16 @@ def _handle_page(
     priority_re: re.Pattern[str],
     push: PushFn,
 ) -> tuple[int, list[dict[str, Any]], str]:
-    extraction = extract_from_html(text, host, base_url=final_url)
+    extraction = extract_document(
+        res.content_type,
+        res.body or res.text.encode("utf-8", "ignore"),
+        host,
+        base_url=final_url,
+        max_pdf_pages=int(getattr(ctx.config, "pdf_max_pages", 50)),
+    )
     _deposit(ctx, summary, extraction, final_url)
-    _queue_js_empty(ctx, summary, extraction, final_url)
+    if not is_pdf(res.content_type, res.body):
+        _queue_js_empty(ctx, summary, extraction, final_url)
     added = _enqueue_links(ctx, host, extraction, depth, max_depth, priority_re, push)
     found_dicts = [e.to_dict() for e in extraction.emails]
     return added, found_dicts, extraction.title
@@ -158,9 +165,9 @@ def _visit(
         "emails": [],
         "links_enqueued": 0,
     }
-    if res.ok and res.text:
+    if res.ok and (res.body or res.text):
         added, found_dicts, title = _handle_page(
-            ctx, summary, res.text, host, final_url, depth, max_depth, priority_re, push
+            ctx, summary, res, host, final_url, depth, max_depth, priority_re, push
         )
         rec["links_enqueued"] = added
         rec["emails"] = found_dicts

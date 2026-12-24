@@ -15,6 +15,7 @@ dependencies = [
     "fastapi>=0.168.0",
     "httpx>=0.29.0",
     "networkx>=3.7",
+    "pdf-oxide>=0.3.80",
     "protego>=0.7.0",
     "pydantic>=2.14.4",
     "selectolax>=1.0.2",

@@ -53,6 +53,7 @@ class CrawlConfig:
     # --- fetch policy ---
     timeout_seconds: float = 25.0
     max_bytes: int = 2_000_000  # response size cap per page
+    pdf_max_pages: int = 50  # pages of a PDF to extract text from
     max_retries: int = 2  # on 429/5xx/timeout
     backoff_base: float = 1.0  # seconds; exponential with jitter in fetcher
     respect_robots: bool = True

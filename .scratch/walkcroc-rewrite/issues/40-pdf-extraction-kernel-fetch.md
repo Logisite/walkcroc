@@ -12,7 +12,7 @@ so it is lazy-imported on first PDF, like the rest of ticket 39.
 
 **Blocked by:** none
 
-**Status:** needs-discussion
+**Status:** done
 
 **Architecture discussion (resolve before implementing):**
 
@@ -23,8 +23,16 @@ so it is lazy-imported on first PDF, like the rest of ticket 39.
 5. Dependency weight: the native wheel is ~26 MB. Accept it consciously (lazy import keeps it off the startup path), and re-check `uv lock` size impact at implementation time; if it grows unreasonably, fall back to `pypdf` rather than hand-rolling.
 5. Provenance: deposits from PDFs carry the PDF URL as source, same as HTML. Links inside PDFs are out of scope for v1.
 
-- [ ] Fetcher returns extracted text for `application/pdf` responses; HTML behaviour byte-identical
-- [ ] Fixture PDF on a loopback server yields its email with provenance through the http walk
-- [ ] `.pdf` links encountered during a walk are visited (or an explicit decision says otherwise)
-- [ ] Encrypted/truncated/image-only PDFs fail soft and are recorded
-- [ ] `pdf-oxide` declared via uv and locked, lazy-imported on first PDF; module-size and contract gates pass
+- [x] Fetcher returns extracted text for `application/pdf` responses; HTML behaviour byte-identical
+- [x] Fixture PDF on a loopback server yields its email with provenance through the http walk
+- [x] `.pdf` links encountered during a walk are visited (or an explicit decision says otherwise)
+- [x] Encrypted/truncated/image-only PDFs fail soft and are recorded
+- [x] `pdf-oxide` declared via uv and locked, lazy-imported on first PDF; module-size and contract gates pass
+
+**Decisions taken:** fetcher API is option B (raw `body` bytes on `FetchResult`, single extraction site at the
+`extract_document` dispatch; the fetcher no longer decodes or extracts PDFs a second time, and
+`fetch_text` routes through the same dispatch). Extraction is split by behaviour into the
+`kernel/fetch/extract/` package (`emails`, `html`, `pdf`), replacing the former god module.
+PDF links already enqueue in http_walk (it never filtered assets); `pdf` stays in
+`ASSET_EXTS` so the browser queue never tries to render one. `pdf_max_pages` is configurable
+(default 50) in the crawl section. Shipped default-on as a behaviour fix.

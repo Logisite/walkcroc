@@ -46,6 +46,7 @@ class CrawlCfg(_Strict):
     graph_expand_depth: int | None = Field(default=None, ge=0, le=10)
     http_transport: Literal["httpx", "curl_cffi"] | None = None
     respect_robots: bool | None = None
+    pdf_max_pages: int | None = Field(default=None, ge=1, le=10_000)
 
 
 class CloneCfg(_Strict):
