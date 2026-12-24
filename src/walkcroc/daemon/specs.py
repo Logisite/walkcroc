@@ -330,4 +330,6 @@ browser_batch_pages = 20
 browser_max_batches = 25
 browser_provision = true
 block_webgl = false
+browser_settle_ms = 4000
+browser_scroll_steps = 6
 """

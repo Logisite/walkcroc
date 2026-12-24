@@ -61,6 +61,8 @@ class BrowserCfg(_Strict):
     browser_max_batches: int | None = Field(default=None, ge=1, le=1000)
     browser_provision: bool | None = None
     block_webgl: bool | None = None
+    browser_settle_ms: int | None = Field(default=None, ge=0, le=60_000)
+    browser_scroll_steps: int | None = Field(default=None, ge=0, le=100)
     capture_on_failure: bool | None = None
 
 

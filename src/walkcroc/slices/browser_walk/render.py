@@ -27,6 +27,12 @@ class PageLike(Protocol):
     def wait_for_timeout(self, timeout: float) -> None:
         raise NotImplementedError
 
+    def wait_for_load_state(self, state: str, timeout_ms: float = ...) -> None:
+        raise NotImplementedError
+
+    def wait_for_selector(self, selector: str, timeout_ms: float = ...) -> None:
+        raise NotImplementedError
+
     def goto(self, url: str, wait_until: str = ..., timeout: float = ...) -> object:
         raise NotImplementedError
 

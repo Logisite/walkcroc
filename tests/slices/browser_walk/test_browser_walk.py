@@ -100,6 +100,16 @@ _PAGES = {
     "/team": "<html><body>lead bob@fixture.dev</body></html>",
     "/jsapp": '<html><body><script src="/app.js"></script></body></html>',
     "/app.js": "document.body.textContent='erin@fixture.dev'",
+    "/lazy": (
+        "<html><body><div style='height:3000px'>top</div>"
+        "<script>setTimeout(() => {"
+        "document.body.insertAdjacentHTML('beforeend','<p>late@fixture.dev</p>');"
+        "}, 900);</script>"
+        "<script>addEventListener('scroll', () => {"
+        "if (scrollY > 1000) document.body.insertAdjacentHTML("
+        "'beforeend','<p>deep@fixture.dev</p>');"
+        "});</script></body></html>"
+    ),
 }
 
 
@@ -150,6 +160,32 @@ def test_drain_bfs_finds_js_and_depth_emails(tmp_path: Path) -> None:
         }, found
         rows = (tmp_path / "browser_results.jsonl").read_text().splitlines()
         assert len(rows) >= 3
+        ctx.frontier.close()
+        ctx.graph.close()
+    finally:
+        srv.shutdown()
+
+
+@pytest.mark.skipif(
+    not _browser_ready(),
+    reason="browser binary not installed locally; VM leg runs it",
+)
+def test_settle_and_scroll_reach_lazy_emails(tmp_path: Path) -> None:
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    dom = f"127.0.0.1:{port}"
+    try:
+        cfg = CrawlConfig(out_dir=tmp_path, browser_lane=True, browser_workers=1)
+        ctx = build_context(tmp_path, {"fixture.dev"}, cfg)
+        ctx.frontier.append_browser_queue(
+            {"domain": dom, "url": f"http://{dom}/lazy", "reason": "js_empty_or_thin"}
+        )
+        result = run_slices(ctx, ["browser"])["browser"]
+        assert result.errors == 0, result
+        found = {e["email"] for e in ctx.graph.emails_for_domain("fixture.dev")}
+        assert "late@fixture.dev" in found
+        assert "deep@fixture.dev" in found
         ctx.frontier.close()
         ctx.graph.close()
     finally:

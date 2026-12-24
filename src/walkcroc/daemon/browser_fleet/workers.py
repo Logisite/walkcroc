@@ -40,6 +40,8 @@ def run_browser_task(
     domain = str(items[0])
     capture = items[4] if len(items) > 4 else None
     capture_dir = Path(capture) if capture else None
+    settle_ms = float(items[5]) if len(items) > 5 and items[5] else 4000
+    scroll_steps = int(items[6]) if len(items) > 6 and items[6] else 6
     start_url = items[3] if isinstance(items[3], str) else None
     if proxy_url:
         from walkcroc.kernel.fetch.proxyguard import probe_endpoint
@@ -65,6 +67,8 @@ def run_browser_task(
             start_url,
             seed=seed,
             capture_dir=capture_dir,
+            settle_ms=settle_ms,
+            scroll_steps=scroll_steps,
         )
     except Exception as e:
         return [

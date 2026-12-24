@@ -103,6 +103,8 @@ def pool_deep(task: tuple[str, ...]) -> list[dict[str, Any]]:
     start_url = task[3] or None
     capture = task[4] if len(task) > 4 else None
     capture_dir = Path(capture) if capture else None
+    settle_ms = float(task[5]) if len(task) > 5 and task[5] else 4000
+    scroll_steps = int(task[6]) if len(task) > 6 and task[6] else 6
     try:
         recs = deep_walk(
             _browser,
@@ -113,6 +115,8 @@ def pool_deep(task: tuple[str, ...]) -> list[dict[str, Any]]:
             start_url,
             seed=os.getpid(),
             capture_dir=capture_dir,
+            settle_ms=settle_ms,
+            scroll_steps=scroll_steps,
         )
     except Exception as e:
         recs = [_error_rec(domain, e)]

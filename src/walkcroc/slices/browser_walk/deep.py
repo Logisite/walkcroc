@@ -52,6 +52,8 @@ def _step(
     queue: list[str],
     rng: random.Random,
     capture_dir: Path | None = None,
+    settle_ms: float = 4000,
+    scroll_steps: int = 6,
 ) -> dict[str, Any]:
     rec: dict[str, Any] = {
         "domain": domain,
@@ -60,7 +62,7 @@ def _step(
         "attempts": 0,
         "errors": [],
     }
-    links = visit_page(ctx, url, rec, rng, capture_dir)
+    links = visit_page(ctx, url, rec, rng, capture_dir, settle_ms, scroll_steps)
     rec["ts"] = time.time()
     if rec.get("errors") and "emails" not in rec:
         rec["error"] = rec["errors"][-1]
@@ -79,6 +81,8 @@ def deep_walk(
     start_url: str | None = None,
     seed: int | None = None,
     capture_dir: Path | None = None,
+    settle_ms: float = 4000,
+    scroll_steps: int = 6,
 ) -> list[dict[str, Any]]:
     rng = random.Random(seed if seed is not None else os.getpid())
     recs: list[dict[str, Any]] = []
@@ -96,7 +100,18 @@ def deep_walk(
                 break
             seen.add(url)
             recs.append(
-                _step(ctx, url, domain, dom_host, seen, queue, rng, capture_dir)
+                _step(
+                    ctx,
+                    url,
+                    domain,
+                    dom_host,
+                    seen,
+                    queue,
+                    rng,
+                    capture_dir,
+                    settle_ms,
+                    scroll_steps,
+                )
             )
     finally:
         ctx.close()

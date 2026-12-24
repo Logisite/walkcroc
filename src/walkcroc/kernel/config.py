@@ -95,6 +95,8 @@ class CrawlConfig:
     )
     browser_batch_pages: int = 20  # queued pages per browser quantum
     browser_max_batches: int = 25  # browser batches per cycle (lane fairness)
+    browser_settle_ms: int = 4000  # settle budget per rendered page
+    browser_scroll_steps: int = 6  # scroll-to-stable steps per rendered page
     block_webgl: bool = False  # skip the host GPU probe and block WebGL
     browser_drainer: bool = False  # daemon owns the queue in a drainer thread
     min_free_mb: int = 500  # disk guard: pause cycles below this free space

@@ -112,6 +112,13 @@ def _error_rec(domain: str, url: str, e: Exception) -> dict[str, Any]:
     }
 
 
+def _settle(ctx: SliceContext) -> tuple[float, int]:
+    cfg = ctx.config
+    settle = float(getattr(cfg, "browser_settle_ms", 4000) or 4000)
+    steps = int(getattr(cfg, "browser_scroll_steps", 6) or 6)
+    return settle, steps
+
+
 def _workers(ctx: SliceContext) -> int:
     return max(1, int(getattr(ctx.config, "browser_workers", 1) or 1))
 
@@ -153,7 +160,11 @@ def _account_recs(
 def _drain_pool(
     ctx: SliceContext, targets: list[dict[str, Any]], workers: int
 ) -> tuple[list[list[dict[str, Any]]], set[str]] | None:
-    tasks = [(str(t.get("domain", "")), 6, 90, str(t.get("url", ""))) for t in targets]
+    settle, steps = _settle(ctx)
+    tasks = [
+        (str(t.get("domain", "")), 6, 90, str(t.get("url", "")), "", settle, steps)
+        for t in targets
+    ]
     pooled = _pool_map_or_none(ctx, tasks, workers, "browser")
     if pooled is None:
         return None
@@ -181,6 +192,8 @@ def _drain_sequential(
                     ctx.stop.is_set,
                     url or None,
                     capture_dir=_capture_dir(ctx),
+                    settle_ms=_settle(ctx)[0],
+                    scroll_steps=_settle(ctx)[1],
                 )
             except Exception as e:
                 recs = [_error_rec(str(t.get("domain", "")), url, e)]
@@ -282,7 +295,8 @@ def _run_deep_domains(
     workers = _workers(ctx)
     if workers > 1 and len(domains) > 1 and not ctx.stop.is_set():
         cap = _capture_str(ctx)
-        tasks = [(d, max_pages, budget, None, cap) for d in domains]
+        settle, steps = _settle(ctx)
+        tasks = [(d, max_pages, budget, None, cap, settle, steps) for d in domains]
         pooled = _pool_map_or_none(ctx, tasks, workers, "deep")
         if pooled is not None:
             return pooled
@@ -303,6 +317,8 @@ def _run_deep_domains(
                         ctx.stop.is_set,
                         None,
                         capture_dir=_capture_dir(ctx),
+                        settle_ms=_settle(ctx)[0],
+                        scroll_steps=_settle(ctx)[1],
                     )
                 )
             except Exception as e:
