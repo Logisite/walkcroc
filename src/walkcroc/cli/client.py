@@ -58,7 +58,11 @@ class Client:
                 resp.raise_for_status()
                 data: object = resp.json()
         except httpx.HTTPStatusError as e:
-            msg = f"daemon request failed: {method} {path} -> {e.response.status_code}"
+            detail = e.response.text.strip()[:300]
+            msg = (
+                f"daemon request failed: {method} {path} "
+                f"-> {e.response.status_code}: {detail}"
+            )
             raise ClientError(msg) from e
         except httpx.HTTPError as e:
             msg = f"daemon unreachable: {e}"
@@ -143,6 +147,16 @@ class Client:
 
     def watch(self) -> dict[str, Any]:
         return self.get("/api/watch")
+
+    def scrape(self, url: str) -> dict[str, Any]:
+        previous = self.timeout
+        self.timeout = 300.0
+        try:
+            return self._request("POST", "/api/scrape", {"url": url})
+        except ClientError as e:
+            return {"url": url, "error": str(e)}
+        finally:
+            self.timeout = previous
 
     def stop(self) -> dict[str, Any]:
         return self.post("/api/stop")

@@ -136,6 +136,7 @@ def _launch(
         mode,
         registry,
         timezone=cfg.timezone,
+        config=cfg,
     )
     if fleet is not None:
         inherited = [server.socket.fileno()]

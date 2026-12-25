@@ -30,6 +30,10 @@ class PlanRequest(BaseModel):
     spec: str
 
 
+class ScrapeRequest(BaseModel):
+    url: str
+
+
 def emails_payload(
     state: DaemonState, domain: str, limit: int, offset: int
 ) -> dict[str, Any]:

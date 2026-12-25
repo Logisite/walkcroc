@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from walkcroc.daemon.browser_fleet import BrowserFleet
     from walkcroc.daemon.specs import SpecRegistry
+    from walkcroc.kernel.config import CrawlConfig
     from walkcroc.kernel.frontier import Frontier
     from walkcroc.kernel.graph import GraphDB
 
@@ -35,6 +36,7 @@ class DaemonState:
     timezone: str = "UTC"
     browser_drain: dict[str, object] = field(default_factory=dict)
     specs_registry: SpecRegistry | None = None
+    crawl_config: CrawlConfig | None = None
 
     def close_handles(self) -> None:
         if self.frontier is not None:

@@ -54,6 +54,10 @@ class CrawlConfig:
     timeout_seconds: float = 25.0
     max_bytes: int = 2_000_000  # response size cap per page
     pdf_max_pages: int = 50  # pages of a PDF to extract text from
+    scrape_timeout_seconds: float = 60.0  # bound for one /api/scrape call
+    scrape_allow_private: bool = (
+        False  # allow /api/scrape loopback/private targets (SSRF guard)
+    )
     max_retries: int = 2  # on 429/5xx/timeout
     backoff_base: float = 1.0  # seconds; exponential with jitter in fetcher
     respect_robots: bool = True

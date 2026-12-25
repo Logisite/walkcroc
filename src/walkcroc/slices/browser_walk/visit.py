@@ -84,6 +84,7 @@ def visit_page(
     capture_dir: Path | None = None,
     settle_ms: float = 4000,
     scroll_steps: int = 6,
+    capture_text: bool = False,
 ) -> list[str]:
     behaviour = rng or random.Random()
     errors = cast(list[str], rec.setdefault("errors", []))
@@ -104,6 +105,9 @@ def visit_page(
                     "final_url": page.url,
                 }
             )
+            if capture_text:
+                with suppress(Exception):
+                    rec["text"] = page.inner_text("body")
             try:
                 links = cast(
                     list[object],

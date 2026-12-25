@@ -323,6 +323,8 @@ delay_seconds = 0.8
 max_domains_per_cycle = 40
 graph_expand_depth = 0
 respect_robots = true
+scrape_timeout_seconds = 60
+scrape_allow_private = false
 
 [browser]
 browser_workers = 3

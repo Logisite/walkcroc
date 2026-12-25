@@ -98,6 +98,7 @@ uv run walkcroc stats                           # frontier + graph + today count
 uv run walkcroc emails example.dev              # published addresses + provenance
 uv run walkcroc export > emails.tsv             # tap the full export to a file
 uv run walkcroc export --format jsonl --out emails.jsonl
+uv run walkcroc fetch https://example.dev/team  # clean text of one page (--json: full payload)
 uv run walkcroc restart                         # stop via the API, then start again
 uv run walkcroc stop                            # graceful drain, then exit
 ```
@@ -174,6 +175,10 @@ Everything is machine-readable. The API is the primary surface:
   `today` block (pages, new domains, emails by kind, per-hour rows,
   trailing 7-day table; calendar day in the configured timezone)
 - `GET /api/status` — per-spec convergence state
+- `POST /api/scrape` — fetch one URL on demand (static extraction, rendered
+  fallback for thin pages): `{url, final_url, status, title, text, links,
+  emails}`; private/link-local targets refused unless
+  `crawl.scrape_allow_private` is set, bounded by `crawl.scrape_timeout_seconds`
 - `POST /api/plan` — validate a spec against live frontier state
 - `POST /api/stop` — idempotent graceful drain
 

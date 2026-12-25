@@ -153,6 +153,7 @@ def start_server(
     mode: str = "cycle",
     specs_registry: SpecRegistry | None = None,
     timezone: str = "UTC",
+    config: CrawlConfig | None = None,
 ) -> DaemonHTTPServer:
     server = create_server(
         out,
@@ -165,6 +166,7 @@ def start_server(
         mode=mode,
         specs_registry=specs_registry,
         timezone=timezone,
+        config=config,
     )
     thread = threading.Thread(
         target=server.serve_forever, kwargs={"poll_interval": 0.1}, daemon=True

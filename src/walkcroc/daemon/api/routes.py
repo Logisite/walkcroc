@@ -17,6 +17,7 @@ from walkcroc.daemon.api.live import DaemonState, event_log_path
 from walkcroc.daemon.api.responses import (
     HealthOut,
     PlanRequest,
+    ScrapeRequest,
     emails_payload,
     plan_payload,
     tree_payload,
@@ -261,6 +262,14 @@ def _install_read_routes(app: FastAPI, state: DaemonState) -> None:
 
 
 def _install_command_routes(app: FastAPI, state: DaemonState) -> None:
+    @app.post("/api/scrape")
+    def scrape(request: Request, body: ScrapeRequest) -> JSONResponse:
+        from walkcroc.daemon.api.scrape import scrape_payload
+
+        _require_auth(state, request)
+        payload, status = scrape_payload(state, body.url)
+        return JSONResponse(status_code=status, content=payload)
+
     @app.post("/api/plan")
     def plan(request: Request, body: PlanRequest) -> JSONResponse:
         _require_auth(state, request)

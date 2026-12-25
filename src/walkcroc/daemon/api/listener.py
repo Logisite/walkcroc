@@ -20,6 +20,7 @@ from walkcroc.kernel.graph import GraphDB
 if TYPE_CHECKING:
     from walkcroc.daemon.browser_fleet import BrowserFleet
     from walkcroc.daemon.specs import SpecRegistry
+    from walkcroc.kernel.config import CrawlConfig
 
 
 class DaemonHTTPServer:
@@ -72,6 +73,7 @@ def create_server(
     mode: str = "cycle",
     specs_registry: SpecRegistry | None = None,
     timezone: str = "UTC",
+    config: CrawlConfig | None = None,
 ) -> DaemonHTTPServer:
     out = Path(out_dir)
     state = DaemonState(
@@ -89,6 +91,7 @@ def create_server(
         mode=mode,
         timezone=timezone,
         specs_registry=specs_registry,
+        crawl_config=config,
     )
     fastapi_app = create_app(state)
     return DaemonHTTPServer(fastapi_app, host, port, state)

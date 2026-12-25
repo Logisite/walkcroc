@@ -11,9 +11,10 @@ import time
 from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
-from typing import cast
 
 from walkcroc.cli.client import Client, ClientError
+from walkcroc.cli.export import cmd_export
+from walkcroc.cli.fetch import cmd_fetch
 
 
 def _default_state_dir() -> Path:
@@ -81,6 +82,9 @@ def _parser() -> argparse.ArgumentParser:
     plan_p = sub.add_parser("plan")
     plan_p.add_argument("file", type=Path)
     sub.add_parser("status")
+    fetch_p = sub.add_parser("fetch")
+    fetch_p.add_argument("url")
+    fetch_p.add_argument("--json", action="store_true")
     sub.add_parser("stop")
     start_p = sub.add_parser("start")
     start_p.add_argument("--out-dir", type=Path, default=_default_out_dir())
@@ -136,10 +140,6 @@ def _cmd_emails(client: Client, args: argparse.Namespace) -> int:
 def _cmd_tree(client: Client, args: argparse.Namespace) -> int:
     _print(client.tree(args.domain))
     return 0
-
-
-def _cmd_export(client: Client, args: argparse.Namespace) -> int:
-    return _export_full(client, args)
 
 
 def _cmd_stop(client: Client, _args: argparse.Namespace) -> int:
@@ -232,11 +232,12 @@ _HANDLERS: dict[str, Callable[[Client, argparse.Namespace], int]] = {
     "stats": _cmd_stats,
     "emails": _cmd_emails,
     "tree": _cmd_tree,
-    "export": _cmd_export,
+    "export": cmd_export,
     "stop": _cmd_stop,
     "start": _cmd_start,
     "restart": _cmd_restart,
     "status": _cmd_status,
+    "fetch": cmd_fetch,
     "plan": _cmd_plan,
     "watch": _cmd_watch,
     "neighbors": _dispatch_graph,
@@ -349,49 +350,6 @@ def _watch(client: Client, interval: float, once: bool) -> int:
     except ClientError as e:
         sys.stderr.write(f"{e}\n")
         return 1
-
-
-def _export_rows(client: Client, domain: str) -> list[dict[str, object]]:
-    rows: list[dict[str, object]] = []
-    offset = 0
-    while True:
-        page = client.emails(domain, limit=1000, offset=offset)
-        batch = cast(list[dict[str, object]], page.get("emails") or [])
-        rows.extend(batch)
-        total = int(page.get("total") or len(rows))
-        offset += len(batch)
-        if not batch or offset >= total:
-            return rows
-
-
-def _row_lines(row: dict[str, object], fmt: str) -> list[str]:
-    email = str(row.get("email") or row.get("label") or "")
-    sources_obj: object = row.get("found_on") or []
-    srcs = (
-        [str(s) for s in cast(list[object], sources_obj)]
-        if isinstance(sources_obj, list)
-        else []
-    )
-    if fmt == "jsonl":
-        return [json.dumps({"email": email, "found_on": srcs})]
-    if srcs:
-        return [f"{email}\t{src}" for src in srcs]
-    return [f"{email}\t"]
-
-
-def _format_rows(rows: list[dict[str, object]], fmt: str) -> str:
-    lines = [line for row in rows for line in _row_lines(row, fmt)]
-    return "\n".join(lines) + ("\n" if lines else "")
-
-
-def _export_full(client: Client, args: argparse.Namespace) -> int:
-    text = _format_rows(_export_rows(client, args.domain), args.format)
-    if args.out is not None:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(text, encoding="utf-8")
-    else:
-        sys.stdout.write(text)
-    return 0
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ from walkcroc.slices.browser_walk.deep import deep_walk
 from walkcroc.slices.browser_walk.pool import browser_pool, open_browser, pool_deep
 from walkcroc.slices.browser_walk.queue import merge_queue, prune_queue, select_targets
 from walkcroc.slices.browser_walk.render import BrowserLike
+from walkcroc.slices.browser_walk.scrape import scrape_page
 
 __all__ = [
     "BrowserLike",
@@ -28,6 +29,7 @@ __all__ = [
     "pool_deep",
     "prune_queue",
     "quanta",
+    "scrape_page",
     "select_targets",
 ]
 
