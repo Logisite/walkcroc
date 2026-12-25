@@ -257,8 +257,9 @@ def test_clone_section_schema_and_apply(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     path.write_text(
         '[clone]\norgs = ["Skyvern-AI", "Eventual-Inc"]\n'
-        'github_mode = "clone"\nmax_repos = 12\n'
-        "[crawl]\ngraph_expand_depth = 2\nrespect_robots = false\n",
+        'github_mode = "clone"\nmax_repos = 12\nkeep_clones = true\n'
+        "[crawl]\ngraph_expand_depth = 2\nrespect_robots = false\n"
+        "with_commoncrawl = true\n",
         encoding="utf-8",
     )
     classified = load_config_file(path)
@@ -269,6 +270,8 @@ def test_clone_section_schema_and_apply(tmp_path: Path) -> None:
     assert cfg.github_mode == "clone"
     assert cfg.graph_expand_depth == 2
     assert cfg.respect_robots is False
+    assert cfg.keep_clones is True
+    assert cfg.with_commoncrawl is True
     assert changed["clone.orgs"] == [[], ["Skyvern-AI", "Eventual-Inc"]]
     bad = tmp_path / "bad.toml"
     bad.write_text('[clone]\norgs = "Skyvern-AI"\n', encoding="utf-8")

@@ -46,6 +46,7 @@ class CrawlCfg(_Strict):
     graph_expand_depth: int | None = Field(default=None, ge=0, le=10)
     http_transport: Literal["httpx", "curl_cffi"] | None = None
     respect_robots: bool | None = None
+    with_commoncrawl: bool | None = None
     pdf_max_pages: int | None = Field(default=None, ge=1, le=10_000)
     scrape_timeout_seconds: float | None = Field(default=None, ge=1, le=600)
     scrape_allow_private: bool | None = None
@@ -55,6 +56,7 @@ class CloneCfg(_Strict):
     orgs: list[str] | None = None
     max_repos: int | None = Field(default=None, ge=1, le=500)
     github_mode: str | None = None
+    keep_clones: bool | None = None
 
 
 class BrowserCfg(_Strict):
