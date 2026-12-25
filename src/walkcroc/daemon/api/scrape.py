@@ -33,9 +33,9 @@ def _blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address, allow: bool) 
         return True
     if allow:
         return False
-    return bool(
-        addr.is_loopback or addr.is_private or addr.is_reserved or addr.is_site_local
-    )
+    # is_site_local exists only on IPv6Address (fec0::/10, not is_private)
+    site_local = bool(getattr(addr, "is_site_local", False))
+    return bool(addr.is_loopback or addr.is_private or addr.is_reserved or site_local)
 
 
 def blocked_reason(url: str, allow_private: bool) -> str | None:

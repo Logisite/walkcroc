@@ -170,3 +170,14 @@ def test_scrape_lazy_js_page(tmp_path: Path) -> None:
     finally:
         _stop(httpd, thread)
         srv.shutdown()
+
+
+def test_blocked_reason_allows_public_literals() -> None:
+    from walkcroc.daemon.api.scrape import blocked_reason
+
+    assert blocked_reason("http://93.184.216.34/", allow_private=False) is None
+    assert blocked_reason("http://8.8.8.8/", allow_private=False) is None
+    assert blocked_reason("http://[fec0::1]/", allow_private=False) == "blocked_target"
+    assert (
+        blocked_reason("http://192.168.1.1/", allow_private=False) == "blocked_target"
+    )
