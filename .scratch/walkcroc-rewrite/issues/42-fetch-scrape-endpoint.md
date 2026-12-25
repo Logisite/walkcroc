@@ -4,7 +4,7 @@
 
 **Blocked by:** 40, 41
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Architecture discussion (decisions to record in the PR/commit body):**
 
@@ -14,8 +14,19 @@
 4. SSRF posture: a caller-supplied URL is the obvious abuse vector. At minimum refuse link-local/cloud-metadata addresses (169.254.0.0/16, fd00::/8, 127.0.0.0/8 except when the operator explicitly allows private targets in config). Decide the default and record it.
 5. Markdown: return clean `text` (innerText / extracted text) for v1; structured markdown conversion is a follow-up, not a blocker.
 
-- [ ] `POST /api/scrape` returns status/title/text/links/emails for a static page and for a JS-rendered page
-- [ ] `walkcroc fetch <url>` prints clean text; `--json` prints the full payload
-- [ ] Auth required; private/metadata targets refused by default; execution timeout-bounded and logged
-- [ ] Loopback-fixture tests: static page, lazy JS page (email only after settle/scroll), refused private target
-- [ ] README API/CLI lists updated; gate (lint, module-size, contract, tests) passes
+- [x] `POST /api/scrape` returns status/title/text/links/emails for a static page and for a JS-rendered page
+- [x] `walkcroc fetch <url>` prints clean text; `--json` prints the full payload
+- [x] Auth required; private/metadata targets refused by default; execution timeout-bounded and logged
+- [x] Loopback-fixture tests: static page, lazy JS page (email only after settle/scroll), refused private target
+- [x] README API/CLI lists updated; gate (lint, module-size, contract, tests) passes
+
+**Decisions taken:** sequential in-process render bounded by
+`scrape_timeout_seconds` (fleet records carry no page text, and
+one-off scrapes must not disturb the crawl queue); static-first via
+the fetcher/extract dispatch, rendered fallback only on the thin
+signal; `visit_page` gained additive `capture_text` and a public
+`scrape_page` in the browser slice. SSRF: scheme allowlist,
+resolved-IP checks before fetch and after redirects, final URL
+rechecked after render; link-local/metadata always refused, private
+only via `scrape_allow_private`. Clean text only for v1; markdown
+conversion deferred.
