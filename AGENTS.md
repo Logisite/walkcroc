@@ -272,8 +272,12 @@ One taxonomy, applied uniformly:
   Breaking changes are versioned migrations with a deprecation
   window, never silent removals or redefinitions.
 - Config carries a schema version and migrates forward on load:
-  old files keep working with new keys defaulted. Features ship
-  default-off. Compatibility protects user data and config, not
+  old files keep working with new keys defaulted. New features
+  ship backwards compatible, not default-off: an old config that
+  never mentions the feature keeps working, and the feature may be
+  on by default when its behaviour is additive and bounded;
+  turning it off is an operator choice in config, not a rollout
+  requirement. Compatibility protects user data and config, not
   incorrect behaviour from earlier releases: bug fixes may change
   observable behaviour where the old behaviour was wrong,
   provided data is backfilled and the change is called out.
