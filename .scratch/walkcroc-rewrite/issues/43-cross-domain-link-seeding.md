@@ -9,8 +9,8 @@
 **Configuration (all units, all hot-reloadable, defaults shown):**
 
 - `crawl.link_seeding = false` — master switch; off means byte-identical current behaviour
-- `crawl.link_seed_max_per_page = 3` — new domains seeded from one page
-- `crawl.link_seed_max_per_cycle = 50` — new domains seeded per cycle, tracked in cycle metrics
+- `crawl.link_seed_max_per_page = 10` — new domains seeded from one page
+- `crawl.link_seed_max_per_cycle = 200` — new domains seeded per cycle, tracked in cycle metrics
 - `crawl.link_seed_denylist = [...]` — registrable domains never seeded (platforms, CDNs, social, analytics); operator-editable, shipped with sane defaults
 - Seeding only considers links whose path matches the existing priority pattern, keeping discovery focused on company-relevant pages rather than every outbound footer link
 
