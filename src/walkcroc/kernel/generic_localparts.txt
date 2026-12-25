@@ -70,6 +70,7 @@ more
 sales
 marketing
 business
+spend
 biz
 commercial
 enterprise
@@ -149,6 +150,7 @@ press
 media
 pr
 legal
+legalnotices
 privacy
 security
 abuse
