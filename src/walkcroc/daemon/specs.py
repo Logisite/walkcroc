@@ -323,6 +323,15 @@ delay_seconds = 0.8
 max_domains_per_cycle = 40
 graph_expand_depth = 0
 respect_robots = true
+link_seeding = true
+link_seed_max_per_page = 10
+link_seed_max_per_cycle = 200
+link_seed_denylist = [
+  "google.com", "googleapis.com", "gstatic.com", "facebook.com",
+  "twitter.com", "x.com", "linkedin.com", "github.com", "youtube.com",
+  "cloudflare.com", "akamai.com", "akamaiedge.net", "amazonaws.com",
+  "cloudfront.net", "schema.org", "w3.org", "wikipedia.org", "archive.org",
+]
 scrape_timeout_seconds = 60
 scrape_allow_private = false
 

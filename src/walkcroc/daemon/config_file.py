@@ -47,6 +47,10 @@ class CrawlCfg(_Strict):
     http_transport: Literal["httpx", "curl_cffi"] | None = None
     respect_robots: bool | None = None
     with_commoncrawl: bool | None = None
+    link_seeding: bool | None = None
+    link_seed_max_per_page: int | None = Field(default=None, ge=0, le=10_000)
+    link_seed_max_per_cycle: int | None = Field(default=None, ge=0, le=1_000_000)
+    link_seed_denylist: list[str] | None = None
     pdf_max_pages: int | None = Field(default=None, ge=1, le=10_000)
     scrape_timeout_seconds: float | None = Field(default=None, ge=1, le=600)
     scrape_allow_private: bool | None = None

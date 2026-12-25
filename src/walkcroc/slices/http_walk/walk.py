@@ -15,7 +15,7 @@ from walkcroc.kernel.context import SliceContext
 from walkcroc.kernel.fetch.extract import PageExtraction, extract_document, is_pdf
 from walkcroc.kernel.fetch.fetcher import Fetcher, FetchResult
 from walkcroc.kernel.fetch.robots import RobotsCache
-from walkcroc.slices.http_walk.seeds import base_candidates, seed_urls
+from walkcroc.slices.http_walk.seeds import base_candidates, seed_from_links, seed_urls
 
 PushFn = Callable[[int, str, int], None]
 HeapItem = tuple[int, int, str, int]
@@ -28,6 +28,7 @@ class DomainSummary:
     deposited: int = 0
     found: set[str] = field(default_factory=set)
     browser_queued: int = 0
+    link_seeds: int = 0
     blocked_robots: int = 0
     failed: int = 0
     skipped_done: bool = False
@@ -122,6 +123,9 @@ def _handle_page(
     _deposit(ctx, summary, extraction, final_url)
     if not is_pdf(res.content_type, res.body):
         _queue_js_empty(ctx, summary, extraction, final_url)
+    summary.link_seeds += seed_from_links(
+        ctx, extraction.links, host, summary.domain, final_url, priority_re
+    )
     added = _enqueue_links(ctx, host, extraction, depth, max_depth, priority_re, push)
     found_dicts = [e.to_dict() for e in extraction.emails]
     return added, found_dicts, extraction.title
@@ -170,6 +174,7 @@ def _visit(
             ctx, summary, res, host, final_url, depth, max_depth, priority_re, push
         )
         rec["links_enqueued"] = added
+        rec["link_seeds"] = summary.link_seeds
         rec["emails"] = found_dicts
         rec["title"] = title
     elif not res.ok:

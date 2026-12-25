@@ -14,6 +14,7 @@ from walkcroc.slices.http_walk.walk import crawl_domain
 def collect(ctx: SliceContext) -> SliceResult:
     cfg = ctx.config
     result = SliceResult()
+    ctx.metrics["link_seeds_this_cycle"] = 0
     ctx.frontier.register_domains(list(ctx.seeds))
     domains = ctx.frontier.pending_domains(limit=cfg.max_domains_per_cycle)
     if not domains:

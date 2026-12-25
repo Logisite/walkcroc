@@ -259,7 +259,9 @@ def test_clone_section_schema_and_apply(tmp_path: Path) -> None:
         '[clone]\norgs = ["Skyvern-AI", "Eventual-Inc"]\n'
         'github_mode = "clone"\nmax_repos = 12\nkeep_clones = true\n'
         "[crawl]\ngraph_expand_depth = 2\nrespect_robots = false\n"
-        "with_commoncrawl = true\n",
+        "with_commoncrawl = true\nlink_seeding = false\n"
+        "link_seed_max_per_page = 4\nlink_seed_max_per_cycle = 25\n"
+        'link_seed_denylist = ["spam.example"]\n',
         encoding="utf-8",
     )
     classified = load_config_file(path)
@@ -272,6 +274,10 @@ def test_clone_section_schema_and_apply(tmp_path: Path) -> None:
     assert cfg.respect_robots is False
     assert cfg.keep_clones is True
     assert cfg.with_commoncrawl is True
+    assert cfg.link_seeding is False
+    assert cfg.link_seed_max_per_page == 4
+    assert cfg.link_seed_max_per_cycle == 25
+    assert cfg.link_seed_denylist == ["spam.example"]
     assert changed["clone.orgs"] == [[], ["Skyvern-AI", "Eventual-Inc"]]
     bad = tmp_path / "bad.toml"
     bad.write_text('[clone]\norgs = "Skyvern-AI"\n', encoding="utf-8")

@@ -144,6 +144,10 @@ uv run walkcroc apply desired/my-hunt.toml  # validate + atomic-write; daemon pi
 `config.toml` holds machine-local daemon settings only (bind, caps
 defaults, toggles, `[daemon] timezone`, `[crawl] respect_robots`,
 `[browser] browser_max_batches` / `block_webgl` / `browser_provision`).
+The `[crawl]` section also carries cross-domain link seeding
+(`link_seeding`, on by default; `link_seed_max_per_page`,
+`link_seed_max_per_cycle`, `link_seed_denylist`): priority-path links
+to new domains register them as pending seeds with a `links_to` edge.
 Behaviour belongs in specs. The daemon mode is chosen at startup:
 `[daemon] mode = "cycle" | "reconcile"` in config (restart-required,
 reported in health), or `serve --mode`. With specs present, `auto`

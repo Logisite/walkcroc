@@ -4,7 +4,7 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Configuration (all units, all hot-reloadable, defaults shown):**
 
@@ -21,8 +21,20 @@
 - Cross-domain *page* following does not change: seeded domains are crawled in later cycles through the normal pending selector, never mid-page
 - Anchor text is not carried by extraction today; if v1 needs it, that is an extractor change and belongs in this ticket's discussion, not a drive-by
 
-- [ ] With `link_seeding = false`, crawl behaviour is unchanged and existing tests pass
-- [ ] Loopback two-host fixture: a page linking to domain B registers B as pending with a `links_to` edge whose source is the linking page; denylisted hosts are ignored
-- [ ] Per-page and per-cycle caps enforced and visible in metrics; caps hot-reload without restart
-- [ ] `new_domains` in the today block reflects seeded domains; `seed.discovered` events carry source domain and page URL
-- [ ] Config schema accepts the new crawl keys (unknown keys still rejected); gate (lint, module-size, contract, tests) passes
+- [x] With `link_seeding = false`, crawl behaviour is unchanged and existing tests pass
+- [x] Loopback two-host fixture: a page linking to domain B registers B as pending with a `links_to` edge whose source is the linking page; denylisted hosts are ignored
+- [x] Per-page and per-cycle caps enforced and visible in metrics; caps hot-reload without restart
+- [x] `new_domains` in the today block reflects seeded domains; `seed.discovered` events carry source domain and page URL
+- [x] Config schema accepts the new crawl keys (unknown keys still rejected); gate (lint, module-size, contract, tests) passes
+
+
+**Decisions taken:** seeding lives in `slices/http_walk/seeds.py`
+(`seed_from_links`, `registrable_domain`) beside sitemap/Common-Crawl
+discovery, called from `_handle_page` after same-host enqueue.
+Events go to `out_dir/events.jsonl` (slices cannot import daemon
+lifecycle; same pattern as browser_walk respawn events). Per-cycle
+budget tracked in `ctx.metrics["link_seeds_this_cycle"]`. Defaults
+shipped per the amended migration rule: `link_seeding = true`,
+10/page, 200/cycle, denylist in config. Implemented by subagent,
+reviewed before commit; one unrelated supervisor pool-stop test
+flaked under load in the verification run and passes on rerun.

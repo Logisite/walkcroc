@@ -72,6 +72,33 @@ class CrawlConfig:
     with_crtsh: bool = False
     with_commoncrawl: bool = False
 
+    # --- cross-domain link seeding (additive, bounded, on by default) ---
+    link_seeding: bool = True
+    link_seed_max_per_page: int = 10
+    link_seed_max_per_cycle: int = 200
+    link_seed_denylist: list[str] = field(
+        default_factory=lambda: [
+            "google.com",
+            "googleapis.com",
+            "gstatic.com",
+            "facebook.com",
+            "twitter.com",
+            "x.com",
+            "linkedin.com",
+            "github.com",
+            "youtube.com",
+            "cloudflare.com",
+            "akamai.com",
+            "akamaiedge.net",
+            "amazonaws.com",
+            "cloudfront.net",
+            "schema.org",
+            "w3.org",
+            "wikipedia.org",
+            "archive.org",
+        ]
+    )
+
     # --- intel modules + graph store (opt-in per run via CLI flags) ---
     use_graph: bool = True
     scope_intel_to_seeds: bool = (
