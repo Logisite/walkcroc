@@ -154,6 +154,15 @@ class BrowserFleet:
                         or not self._workers[index].is_alive()
                     ):
                         self._spawn(index)
+            elif size < old:
+                for index in range(size, old):
+                    proc = self._workers.pop(index, None)
+                    if proc is not None and proc.is_alive():
+                        proc.terminate()
+                        proc.join(timeout=2)
+                        if proc.is_alive():
+                            proc.kill()
+                            proc.join(timeout=2)
             if self._event_log is not None and size != old:
                 lifecycle.append_event(
                     self._event_log,

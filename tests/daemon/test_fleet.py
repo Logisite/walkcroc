@@ -132,3 +132,19 @@ def test_retryable_excludes_timeout_and_proxy_only() -> None:
     assert _all_retryable([{"error": "proxy_unavailable"}])
     assert not _all_retryable([{"error": "proxy_unavailable"}, {"emails": []}])
     assert not _all_retryable([])
+
+
+def test_resize_down_terminates_excess_workers() -> None:
+    from walkcroc.daemon.browser_fleet import BrowserFleet
+
+    fleet = BrowserFleet(4, worker_fn=lambda _task: [])
+    fleet.start()
+    try:
+        assert fleet.alive_count() == 4
+        fleet.resize(2)
+        assert fleet.alive_count() == 2
+        assert len(fleet.worker_pids()) == 2
+        fleet.resize(3)
+        assert fleet.alive_count() == 3
+    finally:
+        fleet.shutdown()
