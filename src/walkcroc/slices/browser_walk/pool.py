@@ -58,8 +58,11 @@ def open_browser(
     profile: dict[str, Any] | None = None,
     block_webgl: bool = False,
 ) -> BrowserCM:
-    from walkcroc.slices.browser_walk.engine import launcher_class
+    from walkcroc.slices.browser_walk.engine import browser_present, launcher_class
 
+    if not browser_present():
+        msg = "browser binary missing; refusing launch (provision via boot)"
+        raise RuntimeError(msg)
     launcher = launcher_class()
     return cast(BrowserCM, launcher(**_browser_kwargs(proxy_url, profile, block_webgl)))
 

@@ -76,40 +76,55 @@ def final_checkpoint(out: Path, cfg: CrawlConfig) -> None:
             graph.close()
 
 
-def ensure_browser(cfg: CrawlConfig, state_path: Path, supervisor: Supervisor) -> None:
+def ensure_browser(cfg: CrawlConfig, state_path: Path, supervisor: Supervisor) -> bool:
     """Verify the paired browser at init and fetch it when configured to."""
     from walkcroc.slices.browser_walk import browser_ready, fetch_browser_module
 
     if browser_ready():
-        return
+        return True
     log = event_log_path(state_path)
     lifecycle.append_event(log, "browser.missing", {})
     if not cfg.browser_provision:
         lifecycle.append_event(log, "browser.provision_skipped", {"reason": "disabled"})
-        return
+        return False
     module = fetch_browser_module()
     if module is None:
         lifecycle.append_event(log, "browser.package_missing", {})
-        return
+        return False
+    import fcntl
+    import time
+
     argv = ["-m", module, "fetch"]
-    lifecycle.append_event(log, "browser.provisioning", {"argv": argv})
-    try:
-        rc = supervisor.run(
-            [sys.executable, "-m", module, "fetch"],
-            timeout=900,
-        )
-    except OSError as e:
-        lifecycle.append_event(
-            log,
-            "browser.provision_failed",
-            {"error": str(e)[:300]},
-        )
-        return
-    lifecycle.append_event(
-        log,
-        "browser.provisioned",
-        {"argv": argv, "rc": rc, "present": browser_ready()},
-    )
+    lock_path = state_path / "browser-provision.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("w") as lock_fh:
+        fcntl.flock(lock_fh, fcntl.LOCK_EX)
+        for attempt in range(3):
+            if browser_ready():
+                return True
+            lifecycle.append_event(
+                log, "browser.provisioning", {"argv": argv, "attempt": attempt + 1}
+            )
+            try:
+                rc = supervisor.run(
+                    [sys.executable, "-m", module, "fetch"], timeout=900
+                )
+            except OSError as e:
+                lifecycle.append_event(
+                    log, "browser.provision_failed", {"error": str(e)[:300]}
+                )
+                rc = -1
+            present = browser_ready()
+            lifecycle.append_event(
+                log,
+                "browser.provisioned",
+                {"argv": argv, "rc": rc, "present": present, "attempt": attempt + 1},
+            )
+            if present:
+                return True
+            if attempt < 2:
+                time.sleep(10 * (2**attempt))
+    return False
 
 
 def start_fleet(
@@ -117,7 +132,13 @@ def start_fleet(
 ) -> BrowserFleet | None:
     if not cfg.browser_lane:
         return None
-    ensure_browser(cfg, state_path, supervisor)
+    if not ensure_browser(cfg, state_path, supervisor):
+        lifecycle.append_event(
+            event_log_path(state_path),
+            "browser.fleet_skipped",
+            {"reason": "binary_missing"},
+        )
+        return None
     fleet = BrowserFleet(cfg.browser_workers, event_log=event_log_path(state_path))
     fleet.set_proxies(list(getattr(cfg, "proxy_endpoints", []) or []))
     fleet.set_profiles(list(getattr(cfg, "browser_profiles", []) or []))
