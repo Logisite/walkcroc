@@ -16,13 +16,8 @@ from typing import Any, cast
 import httpx
 
 from walkcroc.kernel.context import SliceContext, SliceResult
-from walkcroc.kernel.scheduling import on_target
 from walkcroc.slices.clone_mine.mine import mine_commits, mine_headers
-from walkcroc.slices.clone_mine.webfallback import (
-    download_repo_zip,
-    list_org_repos_web,
-    sweep_files,
-)
+from walkcroc.slices.clone_mine.webfallback import list_org_repos_web
 
 _KNOWN_REPOS = {
     "Skyvern-AI": ["skyvern"],
@@ -92,9 +87,15 @@ def _kill_group(proc: subprocess.Popen[str], sig: signal.Signals) -> None:
         os.killpg(proc.pid, sig)
 
 
-def _run_clone(ctx: SliceContext, git: str, url: str, dest: Path) -> tuple[int, str]:
+def _run_clone(
+    ctx: SliceContext, git: str, url: str, dest: Path, blobless: bool = False
+) -> tuple[int, str]:
+    argv = [git, "clone", "-q"]
+    if blobless:
+        argv += ["--filter=blob:none", "--no-checkout"]
+    argv += [url, str(dest)]
     proc = subprocess.Popen(
-        [git, "clone", "-q", url, str(dest)],
+        argv,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -145,35 +146,24 @@ def _clone_and_mine(
             f"clone rc={rc}: {err[:160]}",
             domain=org,
         )
-        if download_repo_zip(ctx.config.github_web_url, org, repo, dest):
-            _mine_zip(ctx, result, org, repo, label, page_url, dest)
+        rc, blob_err = _run_clone(ctx, git, url, dest, blobless=True)
+        if rc != 0:
+            ctx.log_failure(
+                "clone",
+                url,
+                f"blobless clone rc={rc}: {blob_err[:160]}",
+                domain=org,
+            )
+            return
+        _mine_local(ctx, result, dest, label, page_url, git)
+        ctx.graph.upsert_node(
+            "repo", label, {"mined_at": time.time(), "via": "blobless_clone"}
+        )
+        if not getattr(ctx.config, "keep_clones", False):
+            shutil.rmtree(dest, ignore_errors=True)
         return
     _mine_local(ctx, result, dest, label, page_url, git)
     ctx.graph.upsert_node("repo", label, {"mined_at": time.time()})
-    if not getattr(ctx.config, "keep_clones", False):
-        shutil.rmtree(dest, ignore_errors=True)
-
-
-def _mine_zip(
-    ctx: SliceContext,
-    result: SliceResult,
-    org: str,
-    repo: str,
-    label: str,
-    page_url: str,
-    dest: Path,
-) -> None:
-    ctx.graph.upsert_node(
-        "repo", label, {"mined_at": time.time(), "via": "web_zip", "page_url": page_url}
-    )
-    for _fpath, email in sweep_files(dest):
-        if "noreply.github.com" in email or not on_target(email, ctx.seeds):
-            result.skipped += 1
-            continue
-        if ctx.deposit_email(email, page_url):
-            result.emails += 1
-        else:
-            result.skipped += 1
     if not getattr(ctx.config, "keep_clones", False):
         shutil.rmtree(dest, ignore_errors=True)
 
