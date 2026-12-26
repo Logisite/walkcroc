@@ -9,7 +9,8 @@ from pathlib import Path
 
 from walkcroc.bootstrap import build_context
 from walkcroc.kernel.config import CrawlConfig
-from walkcroc.slices.http_walk.seeds import registrable_domain, seed_from_links
+from walkcroc.kernel.scheduling.domains import registrable_domain
+from walkcroc.slices.http_walk.seeds import seed_from_links
 from walkcroc.slices.registry import run_slices
 
 PRIORITY = re.compile(CrawlConfig().follow_priority_re)

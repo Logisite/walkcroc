@@ -11,9 +11,9 @@ Pure refactor: no behaviour change, no config change. This is prerequisite struc
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `kernel/scheduling/domains.py` owns registrable-domain and denylist matching; `seeds.py` no longer contains them
-- [ ] `slices/http_walk/seeds/` package with `pages.py` and `links.py`, each under 400 lines with room to grow
-- [ ] `walk.py` import surface unchanged via package re-exports; `test_link_seeds.py` imports registrable policy from kernel
-- [ ] Existing http_walk and link-seed tests pass unmodified in behaviour; gate (lint, module-size, contract) passes
+- [x] `kernel/scheduling/domains.py` owns registrable-domain and denylist matching; `seeds.py` no longer contains them
+- [x] `slices/http_walk/seeds/` package with `pages.py` and `links.py`, each under 400 lines with room to grow
+- [x] `walk.py` import surface unchanged via package re-exports; `test_link_seeds.py` imports registrable policy from kernel
+- [x] Existing http_walk and link-seed tests pass unmodified in behaviour; gate (lint, module-size, contract) passes
