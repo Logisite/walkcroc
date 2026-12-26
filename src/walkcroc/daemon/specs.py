@@ -86,6 +86,7 @@ class BehavioursSection(BaseModel):
     intel_dns: bool | None = None
     intel_registries: bool | None = None
     intel_hn: bool | None = None
+    intel_seeds: bool | None = None
     graphwalk: bool | None = None
 
 
