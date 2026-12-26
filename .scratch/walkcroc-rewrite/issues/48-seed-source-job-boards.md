@@ -8,7 +8,7 @@ v1 shape, honestly scoped: boards are addressed by slug, so the candidate slug l
 
 **Blocked by:** 45
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Configuration (hot-reloadable):**
 
@@ -33,7 +33,7 @@ v1 shape, honestly scoped: boards are addressed by slug, so the candidate slug l
 
 Replacement research: Greenhouse `/boards-api.greenhouse.io/v1/boards/<slug>/jobs` works (Stripe 721 jobs), but most `absolute_url` values point to `job-boards.greenhouse.io`, not the company site; extract `company_name` + careers URL, then resolve website from the board metadata or validate guessed domain (`<slug>.com` etc.). Ashby `/posting-api/job-board/openai` works (14 MB); Lever 404s for bad slugs. Role remains **qualifier** of candidate domains from other sources plus slug-derived discovery, config-gated. Provenance: `via = "job_boards:<provider>"`, `source = board API URL`, `source_domain = careers URL`.
 
-- [ ] Loopback board fixtures for at least two of the three APIs: live board → website domain registered with provenance; dead/stale board → no candidates, attempt recorded
-- [ ] Slug derivation from graph domains respects the per-cycle probe cap and denylist
-- [ ] Config schema accepts `[seeds]` job-board keys; hot-reload applies slug/cap changes without restart
-- [ ] Gate (lint, module-size, contract, tests) passes
+- [x] Loopback board fixtures for at least two of the three APIs: live board → website domain registered with provenance; dead/stale board → no candidates, attempt recorded
+- [x] Slug derivation from graph domains respects the per-cycle probe cap and denylist
+- [x] Config schema accepts `[seeds]` job-board keys; hot-reload applies slug/cap changes without restart
+- [x] Gate (lint, module-size, contract, tests) passes
