@@ -22,6 +22,19 @@
 
 **Status:** ready-for-agent
 
+
+**Provenance and full stats (required in every source):**
+
+`register.register_candidates` writes, for each newly registered domain:
+- `frontier.domains` row (`pending`), plus a `domain` node in the graph
+- `discovered_via` edge: `new_domain ← (source=<record URL>, ts)` — no edge for duplicates
+- `seed.discovered` event in `events.jsonl`: `{ts, event, domain, via, source, source_domain?, considered, accepted, rejected: {denylisted, known, hosted, invalid, validation_failed, cap}}`
+- per-source cycle stats in `ctx.metrics["seed_sources"][via]`: `considered`, `accepted`, `rejected` by reason, `errors`, `duration_s`, `last_error`
+
+`GET /api/watch` and `walkcroc stats` therefore show, per source: how many candidates were considered, accepted, and why the rest were rejected, plus the provenance URL of every registration through `discovered_via`. No raw SQL needed. Source-specific provenance fields are listed below.
+
+Provenance: `via = "github_repos"`, `source = https://api.github.com/search/repositories?q=...`, `source_domain = <repository homepage URL>` on the event. Measured yield: 3 pages → 21 unique non-hosted domains, **7 org-owned**; filter `owner.type == Organization` by default (`github_org_owners_only = true`) to avoid personal projects, ~7/cycle at cap 3 pages.
+
 - [ ] Slice registered and gated: `intel_seeds` off (default in cycle mode via flag) emits no quanta; on, one quantum per enabled source
 - [ ] Loopback GitHub-search fixture: repos with homepages register as pending with `discovered_via` edges and events; hosted-platform denylist, caps and dedupe enforced
 - [ ] Per-source failure (API down) records the attempt and does not stop other sources or the cycle

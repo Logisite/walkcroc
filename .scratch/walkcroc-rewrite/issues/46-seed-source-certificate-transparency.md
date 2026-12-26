@@ -20,6 +20,19 @@ Flow: read the feed JSON, extract `certificates[].name`, reduce to registrable d
 - 
 **Architecture notes:** CT logs are public DNS-adjacent infrastructure; this source lives in seed_discovery (it registers domains), not dns_intel (which enriches known domains) — no shared external system, no boundary conflict. Failures (crt.sh 5xx, timeouts) follow the slice contract: recorded per attempt, source marked degraded for the cycle, other sources continue.
 
+
+**Provenance and full stats (required in every source):**
+
+`register.register_candidates` writes, for each newly registered domain:
+- `frontier.domains` row (`pending`), plus a `domain` node in the graph
+- `discovered_via` edge: `new_domain ← (source=<record URL>, ts)` — no edge for duplicates
+- `seed.discovered` event in `events.jsonl`: `{ts, event, domain, via, source, source_domain?, considered, accepted, rejected: {denylisted, known, hosted, invalid, validation_failed, cap}}`
+- per-source cycle stats in `ctx.metrics["seed_sources"][via]`: `considered`, `accepted`, `rejected` by reason, `errors`, `duration_s`, `last_error`
+
+`GET /api/watch` and `walkcroc stats` therefore show, per source: how many candidates were considered, accepted, and why the rest were rejected, plus the provenance URL of every registration through `discovered_via`. No raw SQL needed. Source-specific provenance fields are listed below.
+
+Replacement research: crt.sh stays down (502). **SSLMate Cert Spotter** `GET /api.certspotter.com/v1/issuances?domain=...&include_subdomains=true&expand=dns_names` works (200, full `dns_names` for nitroduck/pirislabs/openintake/relvy; free tier 100 single-host queries/hour), and **issued.live `/api/feed`** streams recent certs. Reversed lookup problem: both are domain→certs, so for *new* domains use issued.live feed as primary (~15 non-cloud registrable domains per 10s, ~2–5 real after validation) and Cert Spotter to expand subdomains/aliases of already-known startup domains. Provenance: `via = "ct_feed"` / `"certspotter"`, `source = feed URL or issuance URL`, `source_domain = cert name`.
+
 - [ ] Loopback issued.live feed fixture: certificate names become validated pending domains with `discovered_via` edges citing the feed URL; crt.sh 502 is a recorded source failure, not a silent empty result
 - [ ] Denylisted, known and subdomain-only candidates never register; validation failures are counted, not raised
 - [ ] Caps and TLD list hot-reload from `[seeds]` config; schema test covers the new keys

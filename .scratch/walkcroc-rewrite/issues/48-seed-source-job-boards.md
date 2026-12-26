@@ -20,6 +20,19 @@ v1 shape, honestly scoped: boards are addressed by slug, so the candidate slug l
 
 **Architecture notes:** three external systems, one submodule file with three small client functions (split into a `job_boards/` subpackage if it passes 400 lines). No other slice queries these APIs. A board that 404s is a recorded attempt failure, not a cycle failure; a board with no recent postings yields no candidates (staleness filter: newest posting within the configured window).
 
+
+**Provenance and full stats (required in every source):**
+
+`register.register_candidates` writes, for each newly registered domain:
+- `frontier.domains` row (`pending`), plus a `domain` node in the graph
+- `discovered_via` edge: `new_domain ← (source=<record URL>, ts)` — no edge for duplicates
+- `seed.discovered` event in `events.jsonl`: `{ts, event, domain, via, source, source_domain?, considered, accepted, rejected: {denylisted, known, hosted, invalid, validation_failed, cap}}`
+- per-source cycle stats in `ctx.metrics["seed_sources"][via]`: `considered`, `accepted`, `rejected` by reason, `errors`, `duration_s`, `last_error`
+
+`GET /api/watch` and `walkcroc stats` therefore show, per source: how many candidates were considered, accepted, and why the rest were rejected, plus the provenance URL of every registration through `discovered_via`. No raw SQL needed. Source-specific provenance fields are listed below.
+
+Replacement research: Greenhouse `/boards-api.greenhouse.io/v1/boards/<slug>/jobs` works (Stripe 721 jobs), but most `absolute_url` values point to `job-boards.greenhouse.io`, not the company site; extract `company_name` + careers URL, then resolve website from the board metadata or validate guessed domain (`<slug>.com` etc.). Ashby `/posting-api/job-board/openai` works (14 MB); Lever 404s for bad slugs. Role remains **qualifier** of candidate domains from other sources plus slug-derived discovery, config-gated. Provenance: `via = "job_boards:<provider>"`, `source = board API URL`, `source_domain = careers URL`.
+
 - [ ] Loopback board fixtures for at least two of the three APIs: live board → website domain registered with provenance; dead/stale board → no candidates, attempt recorded
 - [ ] Slug derivation from graph domains respects the per-cycle probe cap and denylist
 - [ ] Config schema accepts `[seeds]` job-board keys; hot-reload applies slug/cap changes without restart
