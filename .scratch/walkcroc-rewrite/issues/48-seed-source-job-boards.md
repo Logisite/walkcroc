@@ -1,5 +1,7 @@
 # 48: Seed source — public job boards (Greenhouse, Lever, Ashby)
 
+**Measured before writing:** job boards are **validators, not primary discoverers**. `GET https://boards-api.greenhouse.io/v1/boards/stripe/jobs` returns 450 KB of jobs whose `absolute_url` reveals `stripe.com`; `GET https://api.ashbyhq.com/posting-api/job-board/openai` returns 14 MB; `api.lever.co/v0/postings/<bad-slug>` returns 404. None of these endpoints enumerate slugs, so without slug input their domain yield is zero. Their real value is qualifying candidate domains that other sources produce (a live board with recent postings = operating company).
+
 **What to build:** Add `slices/seed_discovery/job_boards.py`: driven adapters over the three public, keyless job-board APIs (Greenhouse Boards, Lever Postings, Ashby Job Board). Active hiring is both a discovery signal and a qualification signal — a live board with recent postings means an operating company.
 
 v1 shape, honestly scoped: boards are addressed by slug, so the candidate slug list is operator-configurable config (`seeds.job_board_slugs`), seeded initially from domains/companies already in the graph (frontier domains → guessed slugs) and from the operator's list. For each slug the adapter reads the board metadata/postings, extracts the company website domain, and funnels it through the shared `register.py` pipeline (denylist, dedupe, validation, `discovered_via` edge citing the board URL).
@@ -12,7 +14,7 @@ v1 shape, honestly scoped: boards are addressed by slug, so the candidate slug l
 
 - `seeds.sources` += `"job_boards"` to enable
 - `seeds.job_board_slugs = []` — operator-curated slugs, `board:slug` entries (e.g. `greenhouse:acme`, `lever:acme`, `ashby:acme`); empty means derive-from-graph mode
-- `seeds.job_boards_derive_from_graph = true` — also try slugs derived from frontier-registered domain names
+- `seeds.job_boards_qualify = true` — use board checks to qualify candidate domains from other sources (either registers them when new, or records a `board.active` signal edge); never probes more than `job_board_max_per_cycle`
 - `seeds.job_board_max_per_cycle = 50` — boards probed per cycle
 - Per-board base URLs default to the public APIs and are fixture-pointable in tests
 

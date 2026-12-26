@@ -1,0 +1,29 @@
+# 45: Seed discovery slice skeleton + GitHub recent-repositories source
+
+**What to build:** A new vertical slice, `slices/seed_discovery/`, that owns one behaviour: registering new candidate domains from external pools. This ticket lands the cell plus its first source, GitHub organisations; tickets 46–50 add one source submodule each without further registry/bootstrap changes.
+
+- `slices/seed_discovery/__init__.py` — slice contract surface: `collect(ctx)` returning counts only, `quanta(ctx)` yielding one quantum per enabled source. Never raises; per-source failures are recorded per attempt and other sources continue.
+- `slices/seed_discovery/register.py` — shared registration pipeline every source funnels through: registrable-domain normalisation and denylist matching via `kernel/scheduling/domains.py` (ticket 44), `frontier.known_domain` dedupe, optional validation, `register_domains`, a `discovered_via` graph edge with the source record URL as provenance, and a `seed.discovered` event (`{domain, via, source}`) in `out_dir/events.jsonl`.
+- `slices/seed_discovery/github_repos.py` — driven adapter for GitHub repository search. **Measured before writing:** `GET /search/users?q=type:org created:>=...` returns 12,542 orgs/day but 0/10 sampled org profiles had `blog` (homepage), so org search yields ~0 domains. `GET /search/repositories?q=created:>DATE&sort=created&order=desc&per_page=100` returns ~1.87M recent repos, 67/100 with `homepage`, and **16 unique non-hosted registrable domains per 100 repos** after dropping GitHub Pages/Vercel/Netlify/etc. That is the actual source: seed domains from repo `homepage`, not org profiles. Uses existing `github_api_url` as base URL so tests point at a loopback fixture. This slice owns GitHub *search*; clone_mine keeps cloning (documented carve-out, metadata only here).
+
+**Hosted-platform homepage filter (measured):** the 67 homepages included many `*.github.io`, `pages.dev`, `vercel.app`, `netlify.app`, `buymeacoffee.com`, `x.com`, `youtu.be`. Those must join the seed denylist before counting yield, or ~75% of candidates are junk.
+- Wiring, exactly the sanctioned touches: one registry line in `slices/registry.py` (`"seeds"`, flag `intel_seeds`), intel pieces in `bootstrap/pieces.py` gated by spec behaviour `intel_seeds`, behaviour key in `daemon/specs.py`.
+
+**Configuration (all hot-reloadable; defaults shown):**
+
+- `seeds.sources = ["github_repos"]` — enabled source submodules, operator-editable list, no code change to toggle a source
+- `seeds.max_per_source_per_cycle = 100` — candidate budget per source per cycle
+- `seeds.validate = true` — HTTP/MX validation before registration (kernel fetcher via `ctx`)
+- `seeds.github_created_days = 1` — repository creation window
+- `seeds.github_max_pages_per_cycle = 3` — search pages (100 repos each) per cycle; 3 pages ≈ 48 candidate domains/cycle at the measured rate
+- Optional GitHub token arrives via bootstrap env injection (`WALKCROC_GITHUB_TOKEN` → config field), never read from env inside the slice and never required
+
+**Blocked by:** 44
+
+**Status:** ready-for-agent
+
+- [ ] Slice registered and gated: `intel_seeds` off (default in cycle mode via flag) emits no quanta; on, one quantum per enabled source
+- [ ] Loopback GitHub-search fixture: repos with homepages register as pending with `discovered_via` edges and events; hosted-platform denylist, caps and dedupe enforced
+- [ ] Per-source failure (API down) records the attempt and does not stop other sources or the cycle
+- [ ] Config schema accepts `[seeds]` keys (unknown keys still rejected); README lists the new behaviour
+- [ ] Gate (lint, module-size, contract, tests) passes; module sizes leave room for the ticket 46–50 submodules
