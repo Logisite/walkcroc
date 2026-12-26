@@ -99,6 +99,14 @@ class ProxyEndpoint(_Strict):
     url: str
 
 
+class SeedsCfg(_Strict):
+    sources: list[str] | None = None
+    max_per_source_per_cycle: int | None = Field(default=None, ge=1, le=10_000)
+    github_created_days: int | None = Field(default=None, ge=1, le=365)
+    github_max_pages_per_cycle: int | None = Field(default=None, ge=1, le=100)
+    github_api_url: str | None = None
+
+
 class ProxyCfg(_Strict):
     endpoints: list[ProxyEndpoint] | None = None
 
@@ -109,6 +117,7 @@ class ConfigFile(_Strict):
     clone: CloneCfg | None = None
     browser: BrowserCfg | None = None
     toggles: TogglesCfg | None = None
+    seeds: SeedsCfg | None = None
     proxy: ProxyCfg | None = None
     profiles: list[ProfileCfg] | None = None
 
@@ -168,6 +177,14 @@ def apply_to_config(cfg: CrawlConfig, applicable: dict[str, Any]) -> dict[str, A
             key = "proxy_endpoints"
         if dotted == "profiles.profiles":
             key = "browser_profiles"
+        if dotted == "seeds.sources":
+            key = "seed_discovery_sources"
+        elif dotted.startswith("seeds."):
+            key = (
+                "seeds_" + dotted[6:]
+                if dotted == "seeds.max_per_source_per_cycle"
+                else dotted[6:]
+            )
         old = getattr(cfg, key, None)
         if old != value:
             setattr(cfg, key, value)

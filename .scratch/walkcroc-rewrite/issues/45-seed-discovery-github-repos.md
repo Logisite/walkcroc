@@ -20,7 +20,7 @@
 
 **Blocked by:** 44
 
-**Status:** ready-for-agent
+**Status:** done
 
 
 **Provenance and full stats (required in every source):**
@@ -35,8 +35,18 @@
 
 Provenance: `via = "github_repos"`, `source = https://api.github.com/search/repositories?q=...`, `source_domain = <repository homepage URL>` on the event. Measured yield: 3 pages → 21 unique non-hosted domains, **7 org-owned**; filter `owner.type == Organization` by default (`github_org_owners_only = true`) to avoid personal projects, ~7/cycle at cap 3 pages.
 
-- [ ] Slice registered and gated: `intel_seeds` off (default in cycle mode via flag) emits no quanta; on, one quantum per enabled source
-- [ ] Loopback GitHub-search fixture: repos with homepages register as pending with `discovered_via` edges and events; hosted-platform denylist, caps and dedupe enforced
-- [ ] Per-source failure (API down) records the attempt and does not stop other sources or the cycle
-- [ ] Config schema accepts `[seeds]` keys (unknown keys still rejected); README lists the new behaviour
-- [ ] Gate (lint, module-size, contract, tests) passes; module sizes leave room for the ticket 46–50 submodules
+- [x] Slice registered and gated: `intel_seeds` off (default in cycle mode via flag) emits no quanta; on, one quantum per enabled source
+- [x] Loopback GitHub-search fixture: repos with homepages register as pending with `discovered_via` edges and events; hosted-platform denylist, caps and dedupe enforced
+- [x] Per-source failure (API down) records the attempt and does not stop other sources or the cycle
+- [x] Config schema accepts `[seeds]` keys (unknown keys still rejected); README lists the new behaviour
+- [x] Gate (lint, module-size, contract, tests) passes; module sizes leave room for the ticket 46–50 submodules
+
+
+**Implemented:** `seed_discovery` slice with `register.register_candidates`
+(provenance `discovered_via` edge, `seed.discovered` event with
+considered/accepted/rejected breakdown, per-source `seed_sources` metrics)
+and `github_repos` adapter. Measured live: GitHub org profiles yielded
+0/10 homepages, so the source uses recent repository homepages filtered
+to `owner.type == Organization` and hosted-platform denylists, yielding
+~7 org-owned domains per 3 search pages. `github_org_owners_only` and all
+caps are configurable and hot-reloadable.

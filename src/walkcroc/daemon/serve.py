@@ -240,6 +240,14 @@ def _serve_main(
     return 0
 
 
+def _env_token(cfg: CrawlConfig) -> None:
+    import os
+
+    token = os.environ.get("WALKCROC_GITHUB_TOKEN")
+    if token and not cfg.github_token:
+        cfg.github_token = token
+
+
 def serve(
     out_dir: Path | None = None,
     state_dir: Path | None = None,
@@ -255,6 +263,7 @@ def serve(
     try:
         with lifecycle.InstanceLock(state_path) as lock:
             cfg = config or CrawlConfig(out_dir=out, http_lane=True)
+            _env_token(cfg)
             return _serve_main(
                 out,
                 state_path,

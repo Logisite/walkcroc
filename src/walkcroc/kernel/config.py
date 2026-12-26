@@ -67,6 +67,15 @@ class CrawlConfig:
     )
     proxy_url: str | None = None  # deliberately unused unless set
 
+    # --- seed discovery sources ---
+    seed_discovery_sources: list[str] = field(default_factory=lambda: ["github_repos"])
+    seeds_max_per_source_per_cycle: int = 100
+    github_created_days: int = 1
+    github_max_pages_per_cycle: int = 3
+    github_org_owners_only: bool = True
+    github_token: str = ""
+    github_api_url: str = "https://api.github.com"
+
     # --- seeds ---
     seed_sources: tuple[str, ...] = ("project",)
     with_crtsh: bool = False

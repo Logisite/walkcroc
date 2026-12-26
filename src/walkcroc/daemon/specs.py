@@ -305,6 +305,12 @@ host = "127.0.0.1"
 port = 6799
 mode = "auto"
 
+[seeds]
+sources = ["github_repos"]
+max_per_source_per_cycle = 100
+github_created_days = 1
+github_max_pages_per_cycle = 3
+
 [toggles]
 http_lane = true
 browser_lane = true

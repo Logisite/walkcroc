@@ -19,6 +19,8 @@ from walkcroc.slices.http_walk import collect as _http_collect
 from walkcroc.slices.http_walk.quanta import quanta as _http_quanta
 from walkcroc.slices.registries import collect as _registries_collect
 from walkcroc.slices.registries import quanta as _registries_quanta
+from walkcroc.slices.seed_discovery import collect as _seeds_collect
+from walkcroc.slices.seed_discovery import quanta as _seeds_quanta
 
 
 class SliceEntry(NamedTuple):
@@ -36,6 +38,7 @@ SLICES: dict[str, SliceEntry] = {
     ),
     "hn": SliceEntry(_hn_collect, "intel_hn"),
     "graphwalk": SliceEntry(_graphwalk_collect, "graph_expand_depth"),
+    "seeds": SliceEntry(_seeds_collect, "intel_seeds", _seeds_quanta),
     "http": SliceEntry(_http_collect, "http_lane", _http_quanta),
     "browser": SliceEntry(_browser_collect, "browser_lane", _browser_quanta),
     "clone": SliceEntry(_clone_collect, "clone_lane", _clone_quanta),

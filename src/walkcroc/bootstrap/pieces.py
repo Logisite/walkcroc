@@ -108,6 +108,10 @@ def intel_pieces(
         pieces.append(("hn", lambda: whole(ctx, hn_collect, capped)))
     if beh.get("graphwalk"):
         pieces.append(("graphwalk", lambda: whole(ctx, graphwalk_collect, capped)))
+    if beh.get("intel_seeds"):
+        from walkcroc.slices.seed_discovery import quanta as seeds_quanta
+
+        pieces.extend(seeds_quanta(ctx))
     return pieces
 
 
