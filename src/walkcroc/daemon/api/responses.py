@@ -110,3 +110,10 @@ def plan_payload(state: DaemonState, text: str) -> tuple[dict[str, Any], int]:
         "selectors": selector_counts,
         "projected_quanta": projected,
     }, 200
+
+
+class ProvenanceResponse(BaseModel):
+    domain: str = ""
+    email: str = ""
+    found_on: list[dict[str, Any]] = []
+    seed_origin: list[dict[str, Any]] = []

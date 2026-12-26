@@ -35,6 +35,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from walkcroc.kernel.graph.models import GraphBase
+from walkcroc.kernel.graph.provenance import Provenance
 from walkcroc.kernel.graph.store.base import StoreBase
 from walkcroc.kernel.graph.store.deposits import Deposits
 from walkcroc.kernel.graph.store.queries import Queries
@@ -46,7 +47,7 @@ if TYPE_CHECKING:
 __all__ = ["GraphDB"]
 
 
-class GraphDB(Deposits, Queries, Stats, StoreBase):
+class GraphDB(Deposits, Queries, Stats, Provenance, StoreBase):
     def __init__(self, db_path: Path) -> None:
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self._db_path = Path(db_path)

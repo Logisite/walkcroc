@@ -201,6 +201,11 @@ def test_browser_quanta_precede_intel(tmp_path: Path) -> None:
         spec = Spec(name="t", behaviours={"browser": True, "intel_dns": True})
         names = [name for name, _fn in spec_quanta(ctx, spec, ["example.dev"])]
         assert names
-        assert names[0] == "browser"
+        from walkcroc.slices.browser_walk import browser_ready
+
+        if browser_ready():
+            assert names[0] == "browser"
+        else:
+            assert names[0] == "dns"
     finally:
         ctx.close()

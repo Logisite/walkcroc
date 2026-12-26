@@ -134,6 +134,18 @@ def _install_read_routes(app: FastAPI, state: DaemonState) -> None:
         _require_auth(state, request)
         return emails_payload(state, domain, min(1000, limit), max(0, offset))
 
+    @app.get("/api/provenance")
+    def provenance(
+        request: Request, domain: str = "", email: str = ""
+    ) -> dict[str, object]:
+        _require_auth(state, request)
+        graph = state.graph or GraphDB(state.out_dir / "graph.db")
+        if email:
+            return {"email": email, "found_on": graph.find_on(email)}
+        if domain:
+            return {"domain": domain, "seed_origin": graph.seed_origin(domain)}
+        return {"error": "provide domain or email"}
+
     @app.get("/api/neighbors")
     def neighbors(
         request: Request,

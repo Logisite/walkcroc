@@ -36,9 +36,14 @@ def spec_quanta(
 ) -> list[tuple[str, Any]]:
     pieces: list[tuple[str, Any]] = []
     pieces.extend(browser_clone_pieces(ctx, spec, domains))
+    if spec.behaviours.get("intel_seeds"):
+        from walkcroc.slices.seed_discovery import quanta as seeds_quanta
+
+        pieces.extend(seeds_quanta(ctx))
     if spec.behaviours.get("http"):
         pieces.extend(http_pieces(ctx, spec, domains))
-    pieces.extend(intel_pieces(ctx, spec, domains))
+    rest = intel_pieces(ctx, spec, domains)
+    pieces.extend(p for p in rest if not p[0].startswith("seeds:"))
     return pieces
 
 

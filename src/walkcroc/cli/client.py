@@ -148,6 +148,10 @@ class Client:
     def watch(self) -> dict[str, Any]:
         return self.get("/api/watch")
 
+    def provenance(self, domain: str = "", email: str = "") -> dict[str, Any]:
+        params = f"domain={domain}" if domain else f"email={email}"
+        return self.get(f"/api/provenance?{params}")
+
     def scrape(self, url: str) -> dict[str, Any]:
         previous = self.timeout
         self.timeout = 300.0

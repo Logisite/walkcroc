@@ -61,6 +61,8 @@ def _parser() -> argparse.ArgumentParser:
     cliques_p = sub.add_parser("cliques")
     cliques_p.add_argument("--k", type=int, default=3)
     cliques_p.add_argument("--limit", type=int, default=20)
+    prov_p = sub.add_parser("provenance")
+    prov_p.add_argument("target", help="domain or email address")
     path_p = sub.add_parser("path")
     path_p.add_argument("from_label")
     path_p.add_argument("to_label")
@@ -200,6 +202,15 @@ def _dispatch(client: Client, args: argparse.Namespace) -> int:
     return handler(client, args)
 
 
+def _cmd_provenance(client: Client, args: argparse.Namespace) -> int:
+    target = args.target
+    if "@" in target:
+        _print(client.provenance(email=target))
+    else:
+        _print(client.provenance(domain=target))
+    return 0
+
+
 def _dispatch_graph(client: Client, args: argparse.Namespace) -> int:
     """Graph-analysis verbs (neighbors/pagerank/communities/path)."""
     if args.command == "neighbors":
@@ -248,6 +259,7 @@ _HANDLERS: dict[str, Callable[[Client, argparse.Namespace], int]] = {
     "influence": _dispatch_graph,
     "cliques": _dispatch_graph,
     "path": _dispatch_graph,
+    "provenance": _cmd_provenance,
 }
 
 
