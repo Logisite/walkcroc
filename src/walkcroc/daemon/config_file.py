@@ -105,6 +105,8 @@ class SeedsCfg(_Strict):
     github_created_days: int | None = Field(default=None, ge=1, le=365)
     github_max_pages_per_cycle: int | None = Field(default=None, ge=1, le=100)
     github_api_url: str | None = None
+    ct_base_url: str | None = None
+    ct_validate: bool | None = None
 
 
 class ProxyCfg(_Strict):

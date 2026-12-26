@@ -8,7 +8,7 @@ Flow: read the feed JSON, extract `certificates[].name`, reduce to registrable d
 
 **Blocked by:** 45
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Configuration (hot-reloadable):**
 
@@ -33,7 +33,16 @@ Flow: read the feed JSON, extract `certificates[].name`, reduce to registrable d
 
 Replacement research: crt.sh stays down (502). **SSLMate Cert Spotter** `GET /api.certspotter.com/v1/issuances?domain=...&include_subdomains=true&expand=dns_names` works (200, full `dns_names` for nitroduck/pirislabs/openintake/relvy; free tier 100 single-host queries/hour), and **issued.live `/api/feed`** streams recent certs. Reversed lookup problem: both are domain→certs, so for *new* domains use issued.live feed as primary (~15 non-cloud registrable domains per 10s, ~2–5 real after validation) and Cert Spotter to expand subdomains/aliases of already-known startup domains. Provenance: `via = "ct_feed"` / `"certspotter"`, `source = feed URL or issuance URL`, `source_domain = cert name`.
 
-- [ ] Loopback issued.live feed fixture: certificate names become validated pending domains with `discovered_via` edges citing the feed URL; crt.sh 502 is a recorded source failure, not a silent empty result
-- [ ] Denylisted, known and subdomain-only candidates never register; validation failures are counted, not raised
-- [ ] Caps and TLD list hot-reload from `[seeds]` config; schema test covers the new keys
-- [ ] Gate (lint, module-size, contract, tests) passes
+- [x] Loopback issued.live feed fixture: certificate names become validated pending domains with `discovered_via` edges citing the feed URL; crt.sh 502 is a recorded source failure, not a silent empty result
+- [x] Denylisted, known and subdomain-only candidates never register; validation failures are counted, not raised
+- [x] Caps and TLD list hot-reload from `[seeds]` config; schema test covers the new keys
+- [x] Gate (lint, module-size, contract, tests) passes
+
+
+**Implemented:** `slices/seed_discovery/ct_feed.py` over issued.live's
+free rolling CT feed (crt.sh remains 502 and is not the default), with
+mandatory HTTP validation via `register_candidates`, configurable
+`seeds.ct_base_url` and `seeds.ct_validate`, and the full
+`discovered_via` + `seed.discovered` provenance/stats contract.
+Live feed noise (`amazonaws.com`, `oc-test.com`, cloud hostings) drove
+additional denylist entries.

@@ -75,6 +75,8 @@ class CrawlConfig:
     github_org_owners_only: bool = True
     github_token: str = ""
     github_api_url: str = "https://api.github.com"
+    seeds_ct_base_url: str = "https://issued.live/api/feed"
+    seeds_ct_validate: bool = True
 
     # --- seeds ---
     seed_sources: tuple[str, ...] = ("project",)
@@ -105,6 +107,10 @@ class CrawlConfig:
             "w3.org",
             "wikipedia.org",
             "archive.org",
+            "oc-test.com",
+            "amplifyapp.com",
+            "pages.dev",
+            "vercel.app",
         ]
     )
 
@@ -122,6 +128,8 @@ class CrawlConfig:
     clone_orgs: list[str] = field(default_factory=list)
     clone_max_repos: int = 12
     github_api_url: str = "https://api.github.com"
+    seeds_ct_base_url: str = "https://issued.live/api/feed"
+    seeds_ct_validate: bool = True
     keep_clones: bool = False
     deep_lane: bool = True
     browser_lane: bool = True

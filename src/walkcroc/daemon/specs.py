@@ -310,6 +310,8 @@ sources = ["github_repos"]
 max_per_source_per_cycle = 100
 github_created_days = 1
 github_max_pages_per_cycle = 3
+ct_base_url = "https://issued.live/api/feed"
+ct_validate = true
 
 [toggles]
 http_lane = true

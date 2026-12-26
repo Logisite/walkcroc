@@ -132,3 +132,51 @@ def test_register_candidates_caps_and_stats(tmp_path: Path) -> None:
         assert stats["rejected"]["cap"] == 1
     finally:
         ctx.close()
+
+
+class _CTHandler(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(
+            json.dumps(
+                {
+                    "certificates": [
+                        {"name": "startup-a.ai"},
+                        {"name": "*.startup-a.ai"},
+                        {"name": "amazonaws.com"},
+                        {"name": "oc-test.com"},
+                    ]
+                }
+            ).encode()
+        )
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+def test_ct_feed_registers_validated_domain_with_stats(tmp_path: Path) -> None:
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _CTHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    cfg = CrawlConfig(
+        out_dir=tmp_path,
+        seed_discovery_sources=["ct_feed"],
+        seeds_ct_base_url=f"http://127.0.0.1:{port}/api/feed",
+        seeds_ct_validate=False,
+    )
+    ctx = build_context(tmp_path, {"seed.dev"}, cfg)
+    try:
+        result = collect(ctx)
+        assert result.errors == 0
+        assert ctx.frontier.known_domain("startup-a.ai")
+        assert not ctx.frontier.known_domain("amazonaws.com")
+        stats = ctx.metrics["seed_sources"]["ct_feed"]
+        assert stats["considered"] == 4
+        assert stats["accepted"] == 1
+        assert stats["rejected"]["known"] == 1
+        assert stats["rejected"]["denylisted"] >= 1
+    finally:
+        ctx.close()
+        srv.shutdown()

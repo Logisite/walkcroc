@@ -10,10 +10,11 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 
 from walkcroc.kernel.context import SliceContext, SliceResult
-from walkcroc.slices.seed_discovery import github_repos
+from walkcroc.slices.seed_discovery import ct_feed, github_repos
 
 SOURCES: dict[str, Callable[[SliceContext], SliceResult]] = {
     "github_repos": github_repos.collect,
+    "ct_feed": ct_feed.collect,
 }
 
 

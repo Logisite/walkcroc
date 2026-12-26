@@ -70,9 +70,7 @@ def github_repo_homes(ctx: SliceContext, result: SliceResult) -> list[str]:
                 )
                 from walkcroc.slices.seed_discovery.register import _HOSTED_DENYLIST
 
-                parsed = urlparse(
-                    home if "://" in home else "https://" + home.strip()
-                )
+                parsed = urlparse(home if "://" in home else "https://" + home.strip())
                 host = (parsed.hostname or "").lower()
                 if not host or "." not in host:
                     continue
