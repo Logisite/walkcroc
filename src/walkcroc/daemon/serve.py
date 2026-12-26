@@ -246,6 +246,12 @@ def _env_token(cfg: CrawlConfig) -> None:
     token = os.environ.get("WALKCROC_GITHUB_TOKEN")
     if token and not cfg.github_token:
         cfg.github_token = token
+    ph = os.environ.get("WALKCROC_PRODUCT_HUNT_TOKEN")
+    if ph and not cfg.seeds_product_hunt_token:
+        cfg.seeds_product_hunt_token = ph
+    ua = os.environ.get("WALKCROC_SEC_USER_AGENT")
+    if ua and not cfg.seeds_formd_user_agent:
+        cfg.seeds_formd_user_agent = ua
 
 
 def serve(

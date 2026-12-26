@@ -107,6 +107,17 @@ class SeedsCfg(_Strict):
     github_api_url: str | None = None
     ct_base_url: str | None = None
     ct_validate: bool | None = None
+    validate: bool | None = None
+    product_hunt_base_url: str | None = None
+    product_hunt_max: int | None = Field(default=None, ge=1, le=100)
+    product_hunt_order: str | None = None
+    job_board_slugs: list[str] | None = None
+    job_board_max_per_cycle: int | None = Field(default=None, ge=1, le=1000)
+    formd_base_url: str | None = None
+    formd_tlds: list[str] | None = None
+    formd_max_per_cycle: int | None = Field(default=None, ge=1, le=1000)
+    commoncrawl_base_url: str | None = None
+    commoncrawl_tlds: list[str] | None = None
 
 
 class ProxyCfg(_Strict):

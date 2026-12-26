@@ -8,7 +8,7 @@ Product Hunt is a daily drip of small, hungry startups — low volume, high fit.
 
 **Blocked by:** 45
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Configuration (hot-reloadable):**
 
@@ -32,7 +32,7 @@ Product Hunt is a daily drip of small, hungry startups — low volume, high fit.
 
 Replacement research: Atom feed has zero external hrefs; browser (Camoucat) hits Cloudflare 403 "Just a moment..." on both `/` and `/products/<slug>`; `www.producthunt.com/frontend/graphql` also 403. Therefore **official API v2 GraphQL** (`api.producthunt.com/v2/api/graphql`, `posts { edges { node { name website votesCount createdAt url } } }`) with `WALKCROC_PRODUCT_HUNT_TOKEN` (free developer_token) is the only working path; tokenless mode records `source_unavailable` and yields 0. Provenance: `via = "product_hunt"`, `source = post.url`, `source_domain = post.website`.
 
-- [ ] Loopback GraphQL fixture: launches become pending domains with provenance to the launch URL; tokenless operation records `source_unavailable`, not errors; Atom feed is explicitly NOT used as a fallback (measured zero external links)
-- [ ] Duplicate domains across launches/days dedupe via `known_domain` before registration
-- [ ] Caps and ordering hot-reload from `[seeds]` config; schema test covers the new keys
-- [ ] Gate (lint, module-size, contract, tests) passes
+- [x] Loopback GraphQL fixture: launches become pending domains with provenance to the launch URL; tokenless operation records `source_unavailable`, not errors; Atom feed is explicitly NOT used as a fallback (measured zero external links)
+- [x] Duplicate domains across launches/days dedupe via `known_domain` before registration
+- [x] Caps and ordering hot-reload from `[seeds]` config; schema test covers the new keys
+- [x] Gate (lint, module-size, contract, tests) passes

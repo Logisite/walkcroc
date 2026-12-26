@@ -77,6 +77,23 @@ class CrawlConfig:
     github_api_url: str = "https://api.github.com"
     seeds_ct_base_url: str = "https://issued.live/api/feed"
     seeds_ct_validate: bool = True
+    seeds_validate: bool = True
+    seeds_product_hunt_token: str = ""
+    seeds_product_hunt_base_url: str = "https://api.producthunt.com/v2/api/graphql"
+    seeds_product_hunt_max: int = 50
+    seeds_product_hunt_order: str = "RANKING"
+    seeds_job_board_slugs: list[str] = field(default_factory=list)
+    seeds_job_board_max_per_cycle: int = 50
+    seeds_formd_base_url: str = "https://efts.sec.gov/LATEST/search-index"
+    seeds_formd_user_agent: str = ""
+    seeds_formd_tlds: list[str] = field(default_factory=lambda: ["com", "io", "ai"])
+    seeds_formd_max_per_cycle: int = 100
+    seeds_commoncrawl_base_url: str = ""
+    seeds_commoncrawl_tlds: list[str] = field(
+        default_factory=lambda: ["io", "dev", "ai", "tech", "app", "co"]
+    )
+    seeds_cc_max_bytes: int = 2_000_000
+    seeds_cc_max_lines: int = 5000
 
     # --- seeds ---
     seed_sources: tuple[str, ...] = ("project",)
@@ -130,6 +147,23 @@ class CrawlConfig:
     github_api_url: str = "https://api.github.com"
     seeds_ct_base_url: str = "https://issued.live/api/feed"
     seeds_ct_validate: bool = True
+    seeds_validate: bool = True
+    seeds_product_hunt_token: str = ""
+    seeds_product_hunt_base_url: str = "https://api.producthunt.com/v2/api/graphql"
+    seeds_product_hunt_max: int = 50
+    seeds_product_hunt_order: str = "RANKING"
+    seeds_job_board_slugs: list[str] = field(default_factory=list)
+    seeds_job_board_max_per_cycle: int = 50
+    seeds_formd_base_url: str = "https://efts.sec.gov/LATEST/search-index"
+    seeds_formd_user_agent: str = ""
+    seeds_formd_tlds: list[str] = field(default_factory=lambda: ["com", "io", "ai"])
+    seeds_formd_max_per_cycle: int = 100
+    seeds_commoncrawl_base_url: str = ""
+    seeds_commoncrawl_tlds: list[str] = field(
+        default_factory=lambda: ["io", "dev", "ai", "tech", "app", "co"]
+    )
+    seeds_cc_max_bytes: int = 2_000_000
+    seeds_cc_max_lines: int = 5000
     keep_clones: bool = False
     deep_lane: bool = True
     browser_lane: bool = True
