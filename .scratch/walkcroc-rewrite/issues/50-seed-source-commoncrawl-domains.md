@@ -6,7 +6,7 @@ Flow: read the configured crawl's host/domain dataset in bounded slices (never t
 
 **Blocked by:** 45
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Configuration (hot-reloadable):**
 
@@ -31,7 +31,7 @@ Flow: read the configured crawl's host/domain dataset in bounded slices (never t
 
 Replacement research: CDX `index.commoncrawl.org/...-index` returned 504 on the wildcard query, but **direct data.commoncrawl.org endpoints work**: `https://data.commoncrawl.org/cc-index/collections/CC-MAIN-2026-51/indexes/cdx-00000.gz` (200, 892 MB) and `https://data.commoncrawl.org/cc-index/table/cc-main/warc/crawl=CC-MAIN-2026-17/subset=warc/part-00000-...c000.gz.parquet` (200, 579 MB). Prefer streaming individual CDX gzip shards with a byte cap over the flaky CDX wildcard API; DuckDB HTTP Parquet remains an option for columnar domain queries. Provenance: `via = "commoncrawl"`, `source = exact shard URL`, `source_domain = url_host_registered_domain / SURT host`.
 
-- [ ] Loopback CC fixture (trimmed host-dataset slice): unknown domains register with provenance; known/denylisted/TLD-filtered domains never do
-- [ ] Streaming read honours byte and candidate caps — verified against a fixture larger than the cap
-- [ ] Crawl selection (`latest` vs pinned) and caps hot-reload from `[seeds]` config; schema test covers the new keys
-- [ ] Gate (lint, module-size, contract, tests) passes
+- [x] Loopback CC fixture (trimmed host-dataset slice): unknown domains register with provenance; known/denylisted/TLD-filtered domains never do
+- [x] Streaming read honours byte and candidate caps — verified against a fixture larger than the cap
+- [x] Crawl selection (`latest` vs pinned) and caps hot-reload from `[seeds]` config; schema test covers the new keys
+- [x] Gate (lint, module-size, contract, tests) passes
