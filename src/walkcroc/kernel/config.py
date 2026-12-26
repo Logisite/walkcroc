@@ -75,6 +75,7 @@ class CrawlConfig:
     github_org_owners_only: bool = True
     github_token: str = ""
     github_api_url: str = "https://api.github.com"
+    github_web_url: str = "https://github.com"
     seeds_ct_base_url: str = "https://issued.live/api/feed"
     seeds_ct_validate: bool = True
     seeds_validate: bool = True
@@ -145,6 +146,7 @@ class CrawlConfig:
     clone_orgs: list[str] = field(default_factory=list)
     clone_max_repos: int = 12
     github_api_url: str = "https://api.github.com"
+    github_web_url: str = "https://github.com"
     seeds_ct_base_url: str = "https://issued.live/api/feed"
     seeds_ct_validate: bool = True
     seeds_validate: bool = True

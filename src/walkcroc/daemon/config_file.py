@@ -60,6 +60,7 @@ class CloneCfg(_Strict):
     orgs: list[str] | None = None
     max_repos: int | None = Field(default=None, ge=1, le=500)
     github_mode: str | None = None
+    github_web_url: str | None = None
     keep_clones: bool | None = None
 
 

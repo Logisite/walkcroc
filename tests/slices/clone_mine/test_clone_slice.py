@@ -79,3 +79,92 @@ def test_clone_child_is_registered_and_terminated_on_stop(tmp_path: Path) -> Non
     assert ctx.processes == set()
     ctx.frontier.close()
     ctx.graph.close()
+
+
+def _fixture_server(zip_bytes: bytes) -> tuple[str, object]:
+    import http.server
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_args: object) -> None:
+            pass
+
+        def do_GET(self) -> None:
+            if self.path.startswith("/api/users/"):
+                self.send_response(403)
+                self.end_headers()
+                self.wfile.write(b"rate limit")
+            elif self.path.startswith("/acme-org/") and self.path.endswith(
+                "/archive/HEAD.zip"
+            ):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.end_headers()
+                self.wfile.write(zip_bytes)
+            elif self.path.startswith("/acme-org"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(
+                    b'<a href="/acme-org/rocket">r</a><a href="/acme-org/rocket">r</a>'
+                )
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{server.server_address[1]}", server
+
+
+def _zip_bytes() -> bytes:
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("rocket-main/app.py", "# contact Erin <erin@fixture.dev>\n")
+    return buf.getvalue()
+
+
+def test_web_fallback_lists_and_mines_zip_when_api_rate_limited() -> None:
+    from walkcroc.slices.clone_mine import _clone_and_mine, _list_org_repos
+    from walkcroc.slices.clone_mine.webfallback import (
+        download_repo_zip,
+        list_org_repos_web,
+    )
+
+    base, server = _fixture_server(_zip_bytes())
+    try:
+        assert list_org_repos_web(base, "acme-org") == ["rocket"]
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td) / "rocket"
+            assert download_repo_zip(base, "acme-org", "rocket", dest)
+            assert (dest / "app.py").exists()
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = CrawlConfig(
+                out_dir=root,
+                clone_lane=True,
+                github_api_url=f"{base}/api",
+                github_web_url=base,
+                keep_clones=True,
+            )
+            ctx = build_context(root, {"fixture.dev"}, cfg)
+            from walkcroc.kernel.context import SliceResult
+
+            listing = SliceResult()
+            assert _list_org_repos(ctx, listing, "acme-org") == ["rocket"]
+            assert listing.errors == 1
+            git = shutil.which("git")
+            assert git is not None
+            result = SliceResult()
+            # git clone of the fake org fails fast offline; zip path mines it.
+            _clone_and_mine(ctx, result, "acme-org", "rocket", git)
+            deposited = {e["email"] for e in ctx.graph.emails_for_domain("fixture.dev")}
+            assert "erin@fixture.dev" in deposited, deposited
+            ctx.frontier.close()
+            ctx.graph.close()
+    finally:
+        server.shutdown()
