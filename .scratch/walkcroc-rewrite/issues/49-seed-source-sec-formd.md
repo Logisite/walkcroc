@@ -8,7 +8,7 @@ Flow: query EDGAR EFTS Form D full-text endpoint for the lookback window (bounde
 
 **Blocked by:** 45
 
-**Status:** ready-for-agent
+**Status:** done
 
 **Configuration (hot-reloadable):**
 
@@ -34,7 +34,7 @@ Flow: query EDGAR EFTS Form D full-text endpoint for the lookback window (bounde
 
 Replacement research: EDGAR daily `.idx` 403; **EFTS** `https://efts.sec.gov/LATEST/search-index?q=%22Form%20D%22&forms=D` works keylessly with declared UA (5,313 hits; 138 distinct issuer names in first 100, mostly funds/LLCs). Add `formd_exclude_fund_words` config (fund, partners, capital, holdings, llc, l.p., trust, arbitrage) to cut junk before name→domain resolution; EFTS returns `display_names` + `ciks`, no domain, so candidate TLD guesses + mandatory HTTP/MX validation remain required. Provenance: `via = "formd"`, `source = https://www.sec.gov/Archives/edgar/data/<cik>/<adsh>/`, `source_domain = issuer display_name`.
 
-- [ ] Loopback EDGAR fixture: filings → validated domains registered with provenance to the filing index URL; unresolved names emit `seed.unresolved`, register nothing
-- [ ] Missing User-Agent config yields `source_unavailable` events and zero queries
-- [ ] Raise floor and TLD list hot-reload from `[seeds]` config; schema test covers the new keys
-- [ ] Gate (lint, module-size, contract, tests) passes
+- [x] Loopback EDGAR fixture: filings → validated domains registered with provenance to the filing index URL; unresolved names emit `seed.unresolved`, register nothing
+- [x] Missing User-Agent config yields `source_unavailable` events and zero queries
+- [x] Raise floor and TLD list hot-reload from `[seeds]` config; schema test covers the new keys
+- [x] Gate (lint, module-size, contract, tests) passes
