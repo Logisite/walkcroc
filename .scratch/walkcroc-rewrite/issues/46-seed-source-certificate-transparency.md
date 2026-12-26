@@ -1,6 +1,6 @@
 # 46: Seed source — certificate transparency (issued.live feed; crt.sh fallback)
 
-**What to build:** Add `slices/seed_discovery/crtsh.py`: a driven adapter over certificate-transparency logs via crt.sh's JSON API, yielding candidate registrable domains from recently issued certificates. New domains appear here at first-cert issuance, often before any launch announcement — the freshest signal of the six sources, and the noisiest, so validation is mandatory for this source.
+**What to build:** Add `slices/seed_discovery/ct_feed.py`: a driven adapter over the issued.live certificate-transparency feed (crt.sh optional fallback), yielding candidate registrable domains from recently issued certificates. New domains appear here at first-cert issuance, often before any launch announcement — the freshest signal of the six sources, and the noisiest, so validation is mandatory for this source.
 
 **Measured before writing:** crt.sh is returning 502 persistently during Sectigo's 2026 68 TB rebuild (3/4 JSON requests failed in independent Nov 2026 checks; reproduced here). `https://issued.live/api/feed` is free, keyless, and streams certificates logged in a rolling 30-minute window: **50 certs → 22 distinct registrable domains per pull**, mostly cloud/hosting noise (`amazonaws.com`, `amplifyapp.com`, `aws.dev`, `.xyz`); after denylist + validation that is roughly 2-5 real startup domains per 30 min. Make issued.live the primary adapter (`seeds/ct_feed.py`), with crt.sh a configurable fallback endpoint when healthy — never the default.
 
