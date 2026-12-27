@@ -63,6 +63,7 @@ def _parser() -> argparse.ArgumentParser:
     cliques_p.add_argument("--limit", type=int, default=20)
     prov_p = sub.add_parser("provenance")
     prov_p.add_argument("target", help="domain or email address")
+    sub.add_parser("reorg")
     path_p = sub.add_parser("path")
     path_p.add_argument("from_label")
     path_p.add_argument("to_label")
@@ -211,6 +212,11 @@ def _cmd_provenance(client: Client, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_reorg(client: Client, args: argparse.Namespace) -> int:
+    _print(client.reorganise())
+    return 0
+
+
 def _dispatch_graph(client: Client, args: argparse.Namespace) -> int:
     """Graph-analysis verbs (neighbors/pagerank/communities/path)."""
     if args.command == "neighbors":
@@ -260,6 +266,7 @@ _HANDLERS: dict[str, Callable[[Client, argparse.Namespace], int]] = {
     "cliques": _dispatch_graph,
     "path": _dispatch_graph,
     "provenance": _cmd_provenance,
+    "reorg": _cmd_reorg,
 }
 
 

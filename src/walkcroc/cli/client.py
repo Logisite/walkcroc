@@ -152,6 +152,9 @@ class Client:
         params = f"domain={domain}" if domain else f"email={email}"
         return self.get(f"/api/provenance?{params}")
 
+    def reorganise(self) -> dict[str, Any]:
+        return self.post("/api/reorganise")
+
     def scrape(self, url: str) -> dict[str, Any]:
         previous = self.timeout
         self.timeout = 300.0

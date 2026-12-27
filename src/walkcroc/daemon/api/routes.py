@@ -288,6 +288,41 @@ def _install_command_routes(app: FastAPI, state: DaemonState) -> None:
         payload, status = plan_payload(state, body.spec)
         return JSONResponse(status_code=status, content=payload)
 
+    @app.post("/api/reorganise")
+    def reorganise(request: Request) -> dict[str, object]:
+        _require_auth(state, request)
+        from walkcroc.bootstrap.progress import maybe_reorganise
+        from walkcroc.kernel.config import CrawlConfig
+        from walkcroc.kernel.context import SliceContext
+        from walkcroc.kernel.frontier import Frontier
+
+        graph = state.graph or GraphDB(state.out_dir / "graph.db")
+        frontier = state.frontier or Frontier(state.out_dir / "frontier.db")
+        cfg = state.crawl_config or CrawlConfig(out_dir=state.out_dir)
+        try:
+            ctx = SliceContext(
+                graph=graph,
+                frontier=frontier,
+                seeds=set(),
+                config=cfg,
+                out_dir=state.out_dir,
+            )
+            report = maybe_reorganise(ctx, set(), force=True)
+        finally:
+            if state.graph is None:
+                graph.close()
+            if state.frontier is None:
+                frontier.close()
+        if report is None:
+            return {"ran": False, "reason": "disabled_or_no_domains"}
+        return {
+            "ran": True,
+            "removed_junk_emails": report.get("removed_junk_emails"),
+            "reclassified": report.get("reclassified"),
+            "pruned_generic": report.get("pruned_generic"),
+            "pruned_github_npm_noise": report.get("pruned_github_npm_noise"),
+        }
+
     @app.post("/api/stop")
     def stop(request: Request) -> dict[str, object]:
         _require_auth(state, request)

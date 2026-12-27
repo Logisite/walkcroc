@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 from walkcroc.kernel.context import SliceContext
 from walkcroc.kernel.scheduling import reorganise
+
+log = logging.getLogger(__name__)
+
+REORG_INTERVAL_S = 900.0
+_LAST_REORG_AT: list[float] = [0.0]
 
 
 def rotate_results(out_dir: Path) -> None:
@@ -20,6 +27,7 @@ def rotate_results(out_dir: Path) -> None:
 
 
 def checkpoint(ctx: SliceContext) -> None:
+    maybe_reorganise(ctx, set(ctx.seeds))
     ctx.frontier.checkpoint()
     ctx.graph.checkpoint()
     rotate_results(ctx.out_dir)
@@ -37,9 +45,15 @@ def checkpoint(ctx: SliceContext) -> None:
         (ctx.out_dir / "heartbeat").write_text(str(time.time()), encoding="utf-8")
 
 
-def maybe_reorganise(ctx: SliceContext, seeds: set[str]) -> None:
+def maybe_reorganise(
+    ctx: SliceContext, seeds: set[str], force: bool = False
+) -> dict[str, Any] | None:
     if not getattr(ctx.config, "reorganise_each_cycle", False):
-        return
+        return None
+    now = time.monotonic()
+    if not force and now - _LAST_REORG_AT[0] < REORG_INTERVAL_S:
+        return None
+    _LAST_REORG_AT[0] = now
     normalised = {s.lower().removeprefix("www.").rstrip("/") for s in seeds if s}
     normalised |= {
         d.lower().removeprefix("www.").rstrip("/")
@@ -47,6 +61,9 @@ def maybe_reorganise(ctx: SliceContext, seeds: set[str]) -> None:
         if d
     }
     if not normalised:
-        return
-    with suppress(Exception):
-        reorganise(ctx.graph, normalised, ctx.out_dir)
+        return None
+    try:
+        return reorganise(ctx.graph, normalised, ctx.out_dir)
+    except Exception:
+        log.exception("reorganise failed")
+        return None

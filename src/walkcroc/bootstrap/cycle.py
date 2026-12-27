@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from walkcroc.bootstrap.context import build_context
-from walkcroc.bootstrap.progress import checkpoint, maybe_reorganise
+from walkcroc.bootstrap.progress import checkpoint
 from walkcroc.bootstrap.runner import run_slice_quanta
 from walkcroc.bootstrap.specs import run_specs
 from walkcroc.daemon.specs import Spec
@@ -49,7 +49,6 @@ def run_cycle(
             if entry is None:
                 continue
             run_slice_quanta(ctx, stats, name, entry)
-        maybe_reorganise(ctx, set(ctx.seeds))
         checkpoint(ctx)
         stats["graph"] = ctx.graph.stats()
         stats["frontier"] = ctx.frontier.stats()
