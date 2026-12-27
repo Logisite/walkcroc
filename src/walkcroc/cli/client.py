@@ -153,7 +153,12 @@ class Client:
         return self.get(f"/api/provenance?{params}")
 
     def reorganise(self) -> dict[str, Any]:
-        return self.post("/api/reorganise")
+        previous = self.timeout
+        self.timeout = 300.0
+        try:
+            return self.post("/api/reorganise")
+        finally:
+            self.timeout = previous
 
     def scrape(self, url: str) -> dict[str, Any]:
         previous = self.timeout
