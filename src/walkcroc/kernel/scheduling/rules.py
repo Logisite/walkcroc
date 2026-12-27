@@ -13,7 +13,7 @@ from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select
 
-from walkcroc.kernel.config import PLACEHOLDER_DOMAINS
+from walkcroc.kernel.config import GOVERNMENT_DOMAINS, PLACEHOLDER_DOMAINS
 from walkcroc.kernel.graph import GraphDB
 from walkcroc.kernel.graph.kinds import classify_email
 from walkcroc.kernel.graph.models import Edge, Node
@@ -41,12 +41,18 @@ def _junk_local(local: str) -> bool:
     return local[:1] in {"+", "-", "%"}
 
 
+def _is_government(dom: str) -> bool:
+    return any(dom == d or dom.endswith("." + d) for d in GOVERNMENT_DOMAINS)
+
+
 def _junk_domain(dom: str) -> bool:
     if any(dom == d or dom.endswith("." + d) for d in _VALIDATION_DOMAINS):
         return True
     if dom in {"example.com", "example.test", "example.org", "example.net", "acme.com"}:
         return True
     if any("dmarc" in part for part in dom.split(".")):
+        return True
+    if _is_government(dom):
         return True
     if _junk_tld(dom):
         return True
@@ -58,7 +64,6 @@ def _junk_tld(dom: str) -> bool:
     if tld in {"example", "test", "invalid", "localhost"}:
         return True
     return tld in {
-        "gov",
         "json",
         "mp4",
         "dmg",

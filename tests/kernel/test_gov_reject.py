@@ -11,13 +11,36 @@ import tempfile
 from pathlib import Path
 
 from walkcroc.bootstrap import build_context
+from walkcroc.kernel.config import GOVERNMENT_DOMAINS
 from walkcroc.kernel.scheduling import is_junk_email, reorganise
+
+ROOT = Path(__file__).resolve().parents[2]
+GOV_FILE = ROOT / "src" / "walkcroc" / "kernel" / "government_domains.txt"
+
+
+def _entries() -> list[str]:
+    out = []
+    for line in GOV_FILE.read_text(encoding="utf-8").splitlines():
+        w = line.strip().lower().lstrip(".")
+        if w and not w.startswith("#"):
+            out.append(w)
+    return out
+
+
+def test_every_listed_entry_rejects() -> None:
+    entries = _entries()
+    assert entries, "government_domains.txt is empty"
+    assert set(entries) == set(GOVERNMENT_DOMAINS), "loader missed file entries"
+    for entry in entries:
+        host = entry if "." in entry else f"agency.{entry}"
+        assert is_junk_email(f"someone@{host}"), entry
 
 
 def test_gov_addresses_are_junk() -> None:
     assert is_junk_email("alexandra.boss@nist.gov")
     assert is_junk_email("tas.international@irs.gov")
     assert is_junk_email("someone@agency.example.gov")
+    assert is_junk_email("someone@af.mil")
     assert not is_junk_email("erin@startup.gov.example.com")
 
 

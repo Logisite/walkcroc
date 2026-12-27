@@ -306,6 +306,27 @@ def _load_generic_localparts() -> frozenset[str]:
 
 GENERIC_LOCALPARTS = _load_generic_localparts()
 
+
+def _load_government_domains() -> frozenset[str]:
+    entries: set[str] = set()
+    here = Path(__file__).resolve().parent
+    for cand in (
+        here / "government_domains.txt",
+        here.parent / "government_domains.txt",
+        here.parent.parent / "government_domains.txt",
+    ):
+        if cand.exists():
+            for line in cand.read_text(encoding="utf-8").splitlines():
+                w = line.strip().lower().lstrip(".")
+                if w and not w.startswith("#"):
+                    entries.add(w)
+            break
+    return frozenset(entries)
+
+
+# Canonical list lives in government_domains.txt beside this file.
+GOVERNMENT_DOMAINS = _load_government_domains()
+
 # Domains that appear in demo/placeholder content. Addresses at these are
 # never filed as real leads.
 PLACEHOLDER_DOMAINS = frozenset(

@@ -1,0 +1,8 @@
+# Government domains whose mail is never accepted as a lead.
+# One entry per line: a bare TLD (gov, mil) matches every domain under
+# it; a full domain also matches its subdomains. Blank lines and lines
+# starting with # are ignored. Edit this file to extend the rule;
+# no code change needed.
+
+gov
+mil
