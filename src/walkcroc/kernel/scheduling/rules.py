@@ -58,6 +58,7 @@ def _junk_tld(dom: str) -> bool:
     if tld in {"example", "test", "invalid", "localhost"}:
         return True
     return tld in {
+        "gov",
         "json",
         "mp4",
         "dmg",
