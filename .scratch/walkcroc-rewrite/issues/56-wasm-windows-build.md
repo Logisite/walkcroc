@@ -1,6 +1,6 @@
 # 56: Wasm build of walkcroc core for Windows and browser use
 
-**What to build:** The platform-independent core of the Rust rewrite (extraction, classification, scheduling rules, the graph/frontier logic over an in-memory or WASI filesystem) compiled to WebAssembly (`wasm32-wasip1` or wasi-sdk), runnable on Windows via wasmtime/Wasmtime Python or a browser tab with no native install. Same binary artifact, same CLI verbs (`stats`, `emails`, `provenance`, `watch` against a local data dir) working identically on Linux, Windows, and in-browser. The daemon, browser driving, and subprocess supervision stay native-only (ticket 54); wasm covers the read/assess and extraction surfaces Windows users actually need, and gives a zero-install demo/eval path. CI publishes the .wasm alongside native releases with checksums.
+**What to build:** The full Rust port (ticket 54) additionally compiled to WebAssembly (`wasm32-wasip1` or wasi-sdk): one downloadable .wasm artifact (tens of MB max) that any Windows user runs with a wasm runtime (wasmtime) with no native install, no Python, no package manager. Same CLI verbs (`serve`-equivalent host mode where WASI allows, `stats`, `emails`, `provenance`, `watch`). The point is identical fast deployment everywhere: download the artifact for your platform, run it, go. CI publishes the .wasm alongside the Linux/Windows native binaries with checksums. Parts WASI cannot host (browser driving, subprocess supervision) degrade with a structured event, never silently.
 
 **Blocked by:** 54
 
