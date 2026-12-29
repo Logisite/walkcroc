@@ -4,7 +4,7 @@
 
 **Blocked by:** 54
 
-**Status:** ready-for-agent
+**Status:** not-ready (unapproved proposal, no implementation authorized)
 
 - [ ] `cargo build --target wasm32-wasip1` produces walkcroc-core.wasm under 20MB
 - [ ] wasmtime runs `walkcroc stats`/`emails` against a fixture data dir with output identical to the native binary

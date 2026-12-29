@@ -4,7 +4,7 @@
 
 **Blocked by:** 54
 
-**Status:** ready-for-agent
+**Status:** not-ready (unapproved proposal, no implementation authorized)
 
 - [ ] `walkcroc provision` installs the browser engine with sha256 verification and an flock; concurrent invocations serialize
 - [ ] `walkcroc provision --check` exits nonzero listing missing artifacts and the command that fixes each

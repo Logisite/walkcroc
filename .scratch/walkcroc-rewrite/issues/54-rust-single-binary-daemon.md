@@ -4,7 +4,7 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** not-ready (unapproved proposal, no implementation authorized)
 
 - [ ] `cargo build --release` produces one static binary under 50MB that runs `serve`, `start`, `stop`, `watch`, `stats` with no Python on the machine
 - [ ] Same on-disk schemas (frontier/graph sqlite) read and written by both implementations interchangeably

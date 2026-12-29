@@ -4,7 +4,7 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** not-ready (unapproved proposal, no implementation authorized)
 
 - [ ] Helper deposits identical email sets to the Python fetch/extract path on the acceptance fixture and on 50 sampled real domains
 - [ ] PDF extraction covers the same cases as the current pdf-oxide dispatch (or documents the delta with a fixture)
