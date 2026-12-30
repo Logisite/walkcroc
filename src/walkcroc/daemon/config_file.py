@@ -23,6 +23,7 @@ class DaemonCfg(_Strict):
     port: int | None = Field(default=None, ge=1, le=65_535)
     mode: Literal["cycle", "reconcile", "auto"] | None = None
     timezone: str | None = None
+    min_free_mb: int | None = Field(default=None, ge=0, le=100_000)
 
     @field_validator("timezone")
     @classmethod

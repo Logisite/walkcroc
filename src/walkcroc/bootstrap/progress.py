@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 from contextlib import suppress
 from pathlib import Path
@@ -31,14 +32,32 @@ def checkpoint(ctx: SliceContext) -> None:
     ctx.frontier.checkpoint()
     ctx.graph.checkpoint()
     rotate_results(ctx.out_dir)
+    path = ctx.out_dir / "state.json"
+    merged: dict[str, Any] = {}
+    with suppress(Exception):
+        existing = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(existing, dict):
+            merged = dict(existing.get("metrics") or {})
+    for key, value in ctx.metrics.items():
+        if key.startswith("spec:") or key not in merged:
+            merged[key] = value
+        elif isinstance(value, dict) and isinstance(merged.get(key), dict):
+            combined = dict(merged[key])
+            for field, numbers in value.items():
+                if isinstance(numbers, (int, float)):
+                    combined[field] = max(combined.get(field, 0), numbers)
+                else:
+                    combined[field] = numbers
+            merged[key] = combined
+        else:
+            merged[key] = value
     state = {
         "updated_at": time.time(),
         "stats": ctx.frontier.stats(),
         "graph": ctx.graph.stats(),
-        "metrics": ctx.metrics,
+        "metrics": merged,
     }
-    path = ctx.out_dir / "state.json"
-    tmp = path.with_suffix(".tmp")
+    tmp = path.with_suffix(f".{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(state, default=str), encoding="utf-8")
     tmp.replace(path)
     with suppress(OSError):
