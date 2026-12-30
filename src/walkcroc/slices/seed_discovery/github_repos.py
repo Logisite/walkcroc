@@ -20,6 +20,11 @@ def github_repo_homes(ctx: SliceContext, result: SliceResult) -> list[str]:
         raise ValueError(msg)
     days = max(1, int(getattr(cfg, "github_created_days", 1)))
     since = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%d")
+    win_from = str(getattr(cfg, "seeds_window_from", "") or "")
+    win_to = str(getattr(cfg, "seeds_window_to", "") or "")
+    created_q = (
+        f"created:{win_from}..{win_to}" if win_from and win_to else f"created:>{since}"
+    )
     pages = max(1, int(getattr(cfg, "github_max_pages_per_cycle", 3)))
     token = getattr(cfg, "github_token", "") or ""
     headers = {"User-Agent": "Mozilla/5.0 (lead-research)"}
@@ -34,7 +39,7 @@ def github_repo_homes(ctx: SliceContext, result: SliceResult) -> list[str]:
                 resp = client.get(
                     f"{base}/search/repositories",
                     params={
-                        "q": f"created:>{since}",
+                        "q": created_q,
                         "sort": "created",
                         "order": "desc",
                         "per_page": 100,

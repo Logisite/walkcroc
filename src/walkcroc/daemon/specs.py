@@ -127,6 +127,9 @@ class CapsSection(BaseModel):
     clone_orgs: list[str] | None = None
     max_domains_per_iteration: int | None = None
     workers: int | None = None
+    seed_sources: list[str] | None = None
+    seeds_window_from: str | None = None
+    seeds_window_to: str | None = None
     http_transport: Literal["httpx", "curl_cffi"] | None = None
 
 

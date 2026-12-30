@@ -48,7 +48,14 @@ def collect(ctx: SliceContext) -> SliceResult:
         return result
     try:
         with httpx.Client(timeout=25, headers={"User-Agent": ua}) as client:
-            resp = client.get(base, params={"q": '"Form D"', "forms": "D"})
+            params: dict[str, str] = {"q": '"Form D"', "forms": "D"}
+            win_from = str(getattr(cfg, "seeds_window_from", "") or "")
+            win_to = str(getattr(cfg, "seeds_window_to", "") or "")
+            if win_from and win_to:
+                params.update(
+                    {"dateRange": "custom", "startdt": win_from, "enddt": win_to}
+                )
+            resp = client.get(base, params=params)
             resp.raise_for_status()
             data = cast(dict[str, Any], resp.json())
     except Exception as e:

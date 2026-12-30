@@ -21,8 +21,9 @@ def apply_caps(ctx: SliceContext, spec: Spec) -> dict[str, Any]:
     for key, value in spec.caps.items():
         if key == "max_domains_per_iteration":
             continue
-        saved[key] = getattr(ctx.config, key, None)
-        setattr(ctx.config, key, value)
+        attr = "seed_discovery_sources" if key == "seed_sources" else key
+        saved[attr] = getattr(ctx.config, attr, None)
+        setattr(ctx.config, attr, value)
     return saved
 
 
