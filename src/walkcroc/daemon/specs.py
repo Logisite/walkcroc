@@ -51,7 +51,15 @@ class SpecSection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = None
-    kind: Literal["hunt", "exhaust", "drain", "audit"] = "hunt"
+    kind: Literal[
+        "hunt",
+        "exhaust",
+        "drain",
+        "audit",
+        "internship",
+        "seed-forming",
+        "information-harvesting",
+    ] = "hunt"
     enabled: bool = True
     priority: int = 0
     completion: str = "continuous"
@@ -87,6 +95,8 @@ class BehavioursSection(BaseModel):
     intel_registries: bool | None = None
     intel_hn: bool | None = None
     intel_seeds: bool | None = None
+    intel_stage: bool | None = None
+    intel_ats: bool | None = None
     graphwalk: bool | None = None
 
 

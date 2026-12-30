@@ -202,6 +202,8 @@ class CrawlConfig:
     pypi_base_url: str = "https://pypi.org"
     hn_base_url: str = "https://hn.algolia.com/api/v1"
     intel_hn: bool = False
+    intel_stage: bool = False
+    intel_ats: bool = False
     intel_archive: bool = False
     github_mode: str = "api"  # api | clone | both (clone = no API hammering)
     graph_expand_depth: int = 0  # 0 = deposit only, >0 = relationship walking

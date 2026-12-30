@@ -104,6 +104,14 @@ def intel_pieces(
         pieces.extend(islice(dns_quanta(ctx, capped or None), cap))
     if beh.get("intel_registries"):
         pieces.extend(islice(registries_quanta(ctx, capped or None), cap))
+    if beh.get("intel_stage"):
+        from walkcroc.slices.stage_intel import quanta as stage_quanta
+
+        pieces.extend(islice(stage_quanta(ctx, capped or None), cap))
+    if beh.get("intel_ats"):
+        from walkcroc.slices.ats_intel import quanta as ats_quanta
+
+        pieces.extend(islice(ats_quanta(ctx, capped or None), cap))
     if beh.get("intel_hn"):
         pieces.append(("hn", lambda: whole(ctx, hn_collect, capped)))
     if beh.get("graphwalk"):
