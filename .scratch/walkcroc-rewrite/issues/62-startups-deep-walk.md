@@ -11,3 +11,5 @@
 - [x] HTTP walk runs with the declared worker cap; browser work stays on the one daemon drainer queue
 - [x] Kill/restart mid-walk resumes from frontier checkpoint without redoing finished domains
 - [x] New seeds found by the deep walk are stage/ATS-tagged and re-ranked in the same run
+
+Correction: the spec formerly named startups-2022-2024 claimed a founding-year cohort that no code implements; it only ever selected pending/partial domains. Renamed to startups-deep-walk (honest mechanism); the real date-filtered cohort is ticket 64.
