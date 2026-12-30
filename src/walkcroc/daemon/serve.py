@@ -112,6 +112,8 @@ def _serve_loop(
                     "daemon.orchestrating",
                     {"runs": list(orchestrator.orchestrates)},
                 )
+                while not stop.is_set():
+                    stop.wait(1.0)
                 break
             run_cycle(out, set(seeds), cfg, stop=stop, browser_fleet=fleet, specs=specs)
             stop.wait(cycle_sleep)
