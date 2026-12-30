@@ -112,6 +112,10 @@ def intel_pieces(
         from walkcroc.slices.ats_intel import quanta as ats_quanta
 
         pieces.extend(islice(ats_quanta(ctx, capped or None), cap))
+    if beh.get("intel_rerank"):
+        from walkcroc.slices.rerank_intel import quanta as rerank_quanta
+
+        pieces.extend(islice(rerank_quanta(ctx, capped or None), cap))
     if beh.get("intel_hn"):
         pieces.append(("hn", lambda: whole(ctx, hn_collect, capped)))
     if beh.get("graphwalk"):

@@ -13,6 +13,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from walkcroc.cli.client import Client, ClientError
+from walkcroc.cli.doctor import cmd_doctor
 from walkcroc.cli.export import cmd_export
 from walkcroc.cli.fetch import cmd_fetch
 
@@ -74,6 +75,8 @@ def _parser() -> argparse.ArgumentParser:
     watch_p = sub.add_parser("watch")
     watch_p.add_argument("--interval", type=float, default=1.0)
     watch_p.add_argument("--once", action="store_true")
+    run_p = sub.add_parser("run")
+    run_p.add_argument("name", help="desired spec name or orchestrating run name")
     export_p = sub.add_parser("export")
     export_p.add_argument("--domain", default="")
     export_p.add_argument("--format", choices=["tsv", "jsonl"], default="tsv")
@@ -85,6 +88,7 @@ def _parser() -> argparse.ArgumentParser:
     plan_p = sub.add_parser("plan")
     plan_p.add_argument("file", type=Path)
     sub.add_parser("status")
+    sub.add_parser("doctor")
     fetch_p = sub.add_parser("fetch")
     fetch_p.add_argument("url")
     fetch_p.add_argument("--json", action="store_true")
@@ -196,6 +200,47 @@ def _cmd_watch(client: Client, args: argparse.Namespace) -> int:
     return _watch(client, args.interval, args.once)
 
 
+def _cmd_run(client: Client, args: argparse.Namespace) -> int:
+    payload = client.watch()
+    specs = payload.get("specs") or []
+    by_name = {s.get("name"): s for s in specs if isinstance(s, dict)}
+    target = by_name.get(args.name)
+    if target is None:
+        sys.stderr.write(f"unknown run: {args.name} (known: {sorted(by_name)})\n")
+        return 1
+    wanted = [args.name]
+    orchestrates = list(target.get("orchestrates") or [])
+    if orchestrates:
+        wanted = [n for n in orchestrates if n in by_name]
+    quanta = payload.get("quanta") or {}
+    out_dir = Path(str(client.info.get("out_dir") or "")) if client.info else Path()
+
+    def _size(name: str) -> int:
+        path = out_dir / name
+        return path.stat().st_size if path.exists() else 0
+
+    _print(
+        {
+            "run": args.name,
+            "orchestrates": orchestrates,
+            "phase": payload.get("phase"),
+            "specs": [by_name[n] for n in wanted],
+            "quanta": {f"spec:{n}": quanta.get(f"spec:{n}", {}) for n in wanted},
+            "today": payload.get("today"),
+            "graph": payload.get("graph"),
+            "frontier": payload.get("frontier"),
+            "rerank": payload.get("rerank"),
+            "fleet_alive": (payload.get("fleet") or {}).get("alive"),
+            "browser_queue_len": payload.get("browser_queue_len"),
+            "db_bytes": {
+                "graph.db": _size("graph.db"),
+                "frontier.db": _size("frontier.db"),
+            },
+        }
+    )
+    return 0
+
+
 def _dispatch(client: Client, args: argparse.Namespace) -> int:
     handler = _HANDLERS.get(args.command)
     if handler is None:
@@ -254,9 +299,11 @@ _HANDLERS: dict[str, Callable[[Client, argparse.Namespace], int]] = {
     "start": _cmd_start,
     "restart": _cmd_restart,
     "status": _cmd_status,
+    "doctor": cmd_doctor,
     "fetch": cmd_fetch,
     "plan": _cmd_plan,
     "watch": _cmd_watch,
+    "run": _cmd_run,
     "neighbors": _dispatch_graph,
     "pagerank": _dispatch_graph,
     "communities": _dispatch_graph,

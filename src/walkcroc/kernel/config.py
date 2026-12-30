@@ -204,6 +204,7 @@ class CrawlConfig:
     intel_hn: bool = False
     intel_stage: bool = False
     intel_ats: bool = False
+    intel_rerank: bool = False
     intel_archive: bool = False
     github_mode: str = "api"  # api | clone | both (clone = no API hammering)
     graph_expand_depth: int = 0  # 0 = deposit only, >0 = relationship walking

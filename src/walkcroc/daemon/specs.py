@@ -31,6 +31,7 @@ class Spec:
     domains: list[str] = field(default_factory=list)
     selectors: list[str] = field(default_factory=list)
     behaviours: dict[str, bool] = field(default_factory=dict)
+    orchestrates: tuple[str, ...] = ()
     caps: dict[str, Any] = field(default_factory=dict)
     content_hash: str = ""
     source: str = ""
@@ -44,6 +45,9 @@ class Spec:
             "completion": self.completion,
             "hash": self.content_hash,
             "source": self.source,
+            "orchestrates": list(self.orchestrates),
+            "behaviours": dict(self.behaviours),
+            "caps": dict(self.caps),
         }
 
 
@@ -97,7 +101,14 @@ class BehavioursSection(BaseModel):
     intel_seeds: bool | None = None
     intel_stage: bool | None = None
     intel_ats: bool | None = None
+    intel_rerank: bool | None = None
     graphwalk: bool | None = None
+
+
+class OrchestrateSection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    runs: list[str] = Field(default_factory=list)
 
 
 class CapsSection(BaseModel):
@@ -115,6 +126,7 @@ class CapsSection(BaseModel):
     github_mode: str | None = None
     clone_orgs: list[str] | None = None
     max_domains_per_iteration: int | None = None
+    workers: int | None = None
     http_transport: Literal["httpx", "curl_cffi"] | None = None
 
 
@@ -125,6 +137,7 @@ class SpecFile(BaseModel):
     spec: SpecSection | None = None
     targets: TargetsSection | None = None
     behaviours: BehavioursSection | None = None
+    orchestrate: OrchestrateSection | None = None
     caps: CapsSection | None = None
 
 
@@ -167,6 +180,7 @@ def _to_spec(model: SpecFile, text: str, source: str) -> Spec:
         domains=targets.domains,
         selectors=[str(s) for s in targets.selectors],
         behaviours=cast(dict[str, bool], behaviours),
+        orchestrates=tuple(model.orchestrate.runs) if model.orchestrate else (),
         caps=caps,
         content_hash=digest,
         source=source,

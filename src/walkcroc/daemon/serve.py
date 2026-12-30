@@ -29,7 +29,8 @@ from walkcroc.daemon.boot import (
 )
 from walkcroc.daemon.browser_drain import BrowserDrainer
 from walkcroc.daemon.browser_fleet import BrowserFleet
-from walkcroc.daemon.specs import SpecRegistry, desired_mode
+from walkcroc.daemon.rerank_worker import RerankWorker
+from walkcroc.daemon.specs import Spec, SpecRegistry, desired_mode
 from walkcroc.daemon.supervisor import ConfigWatcher, Supervisor
 from walkcroc.kernel.config import CrawlConfig
 
@@ -55,10 +56,28 @@ def _serve_loop(
     stop: threading.Event,
     cycle_sleep: float,
     seeds: tuple[str, ...],
+    rerank: RerankWorker | None = None,
 ) -> None:
     from walkcroc.bootstrap import run_cycle
 
     live = server.daemon_state
+    threads: list[threading.Thread] = []
+
+    def _run_spec_loop(spec_name: str, spec: Spec) -> None:
+        while not stop.is_set():
+            if lifecycle.disk_ok(out, int(cfg.min_free_mb) * 1024 * 1024):
+                live.phase = "running"
+                run_cycle(
+                    out,
+                    set(seeds),
+                    cfg,
+                    stop=stop,
+                    browser_fleet=fleet,
+                    specs=[spec],
+                )
+            stop.wait(cycle_sleep)
+        _ = spec_name
+
     try:
         while not stop.is_set():
             if not lifecycle.disk_ok(out, int(cfg.min_free_mb) * 1024 * 1024):
@@ -71,11 +90,38 @@ def _serve_loop(
                 if live.mode == "reconcile" and live.specs_registry is not None
                 else None
             )
+            orchestrator = next(
+                (s for s in (specs or []) if s.enabled and s.orchestrates), None
+            )
+            if orchestrator is not None and not threads:
+                by_name = {s.name: s for s in specs or []}
+                for run_name in orchestrator.orchestrates:
+                    target = by_name.get(run_name)
+                    if target is None or not target.enabled:
+                        continue
+                    thread = threading.Thread(
+                        target=_run_spec_loop,
+                        args=(run_name, target),
+                        name=f"spec-{run_name}",
+                        daemon=True,
+                    )
+                    thread.start()
+                    threads.append(thread)
+                lifecycle.append_event(
+                    event_log_path(state_path),
+                    "daemon.orchestrating",
+                    {"runs": list(orchestrator.orchestrates)},
+                )
+                break
             run_cycle(out, set(seeds), cfg, stop=stop, browser_fleet=fleet, specs=specs)
             stop.wait(cycle_sleep)
+        for thread in threads:
+            thread.join(timeout=10.0)
     finally:
         live.phase = "stopping"
         watcher.join()
+        if rerank is not None:
+            rerank.join(timeout=10.0)
         if drainer is not None:
             drainer.join(timeout=10.0)
         report = supervisor.terminate_all(timeout=10.0)
@@ -109,6 +155,7 @@ def _launch(
     BrowserFleet | None,
     BrowserDrainer | None,
     threading.Event,
+    RerankWorker | None,
 ]:
     token = lifecycle.issue_token(state_path)
     lifecycle.write_service_info(
@@ -159,6 +206,34 @@ def _launch(
         )
         cfg.browser_drainer = True
         drainer.start()
+    rerank: RerankWorker | None = None
+    if registry is not None:
+        registry.reload(stable_ok=True)
+        registry.reload(stable_ok=True)
+    live_specs = registry.snapshot() if registry is not None else []
+    if any(
+        s.enabled and (s.behaviours.get("intel_rerank") or s.orchestrates)
+        for s in live_specs
+    ):
+        live = server.daemon_state
+
+        def _publish_rerank(stats: dict[str, Any]) -> None:
+            live.rerank = stats
+
+        rerank = RerankWorker(
+            out,
+            cfg,
+            live.frontier,
+            live.graph,
+            stop,
+            event_log=event_log_path(state_path),
+            on_stats=_publish_rerank,
+        )
+        supervisor.on_shutdown(rerank.join)
+        rerank.start()
+        lifecycle.append_event(
+            event_log_path(state_path), "rerank.worker_started", {"role": "rerank"}
+        )
     lifecycle.append_event(
         event_log_path(state_path),
         "daemon.ready",
@@ -183,7 +258,7 @@ def _launch(
         on_applied=_on_applied,
     )
     watcher.start()
-    return server, watcher, supervisor, fleet, drainer, stop
+    return server, watcher, supervisor, fleet, drainer, stop, rerank
 
 
 def _serve_main(
@@ -221,7 +296,7 @@ def _serve_main(
     )
     if registry is not None:
         registry.start()
-    server, watcher, supervisor, fleet, drainer, stop = _launch(
+    server, watcher, supervisor, fleet, drainer, stop, rerank = _launch(
         cfg, out, state_path, host, port, stop, registry, resolved_mode, lock_fd
     )
     _serve_loop(
@@ -236,6 +311,7 @@ def _serve_main(
         stop,
         cycle_sleep,
         tuple(seeds),
+        rerank,
     )
     return 0
 

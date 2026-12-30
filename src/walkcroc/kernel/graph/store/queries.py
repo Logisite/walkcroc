@@ -96,6 +96,18 @@ class Queries(StoreBase):
             for r in rows
         ]
 
+    def domain_labels(self, limit: int = 200, offset: int = 0) -> list[str]:
+        """Bounded page of domain labels (ordered) for background workers."""
+        with self._lock, Session(self._engine) as session:
+            rows = session.execute(
+                select(Node.label)
+                .where(Node.kind == "domain")
+                .order_by(Node.label)
+                .limit(limit)
+                .offset(offset)
+            ).all()
+        return [str(r[0]) for r in rows]
+
     def emails_for_domain(self, domain: str) -> list[dict[str, Any]]:
         """Email nodes whose domain part matches (exact or subdomain)."""
         dom = norm_label("domain", domain)

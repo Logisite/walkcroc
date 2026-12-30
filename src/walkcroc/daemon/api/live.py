@@ -35,6 +35,7 @@ class DaemonState:
     mode: str = "cycle"
     timezone: str = "UTC"
     browser_drain: dict[str, object] = field(default_factory=dict)
+    rerank: dict[str, object] = field(default_factory=dict)
     specs_registry: SpecRegistry | None = None
     crawl_config: CrawlConfig | None = None
 

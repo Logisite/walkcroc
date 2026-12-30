@@ -176,6 +176,9 @@ class Client:
     def status(self) -> dict[str, Any]:
         return self.get("/api/status")
 
+    def doctor(self) -> dict[str, Any]:
+        return self.get("/api/doctor")
+
     def plan(self, spec_text: str) -> dict[str, Any]:
         try:
             return self._request("POST", "/api/plan", {"spec": spec_text})

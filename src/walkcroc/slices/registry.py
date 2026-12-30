@@ -21,6 +21,8 @@ from walkcroc.slices.http_walk import collect as _http_collect
 from walkcroc.slices.http_walk.quanta import quanta as _http_quanta
 from walkcroc.slices.registries import collect as _registries_collect
 from walkcroc.slices.registries import quanta as _registries_quanta
+from walkcroc.slices.rerank_intel import collect as _rerank_collect
+from walkcroc.slices.rerank_intel import quanta as _rerank_quanta
 from walkcroc.slices.seed_discovery import collect as _seeds_collect
 from walkcroc.slices.seed_discovery import quanta as _seeds_quanta
 from walkcroc.slices.stage_intel import collect as _stage_collect
@@ -45,6 +47,7 @@ SLICES: dict[str, SliceEntry] = {
     "seeds": SliceEntry(_seeds_collect, "intel_seeds", _seeds_quanta),
     "stage": SliceEntry(_stage_collect, "intel_stage", _stage_quanta),
     "ats": SliceEntry(_ats_collect, "intel_ats", _ats_quanta),
+    "rerank": SliceEntry(_rerank_collect, "intel_rerank", _rerank_quanta),
     "http": SliceEntry(_http_collect, "http_lane", _http_quanta),
     "browser": SliceEntry(_browser_collect, "browser_lane", _browser_quanta),
     "clone": SliceEntry(_clone_collect, "clone_lane", _clone_quanta),

@@ -76,6 +76,7 @@ def snapshot(state: DaemonState) -> dict[str, Any]:
         "restart_required": state.restart_required,
         "fleet": state.fleet.stats() if state.fleet is not None else None,
         "browser_drain": state.browser_drain,
+        "rerank": state.rerank,
         "frontier": frontier.stats(),
         "graph": graph.stats(),
         "state": snap_state,

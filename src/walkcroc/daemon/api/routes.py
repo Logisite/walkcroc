@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from starlette.responses import Response
 
 from walkcroc.daemon import lifecycle, policy
+from walkcroc.daemon.api.doctor import doctor_payload
 from walkcroc.daemon.api.live import DaemonState, event_log_path
 from walkcroc.daemon.api.responses import (
     HealthOut,
@@ -126,6 +127,11 @@ def _install_read_routes(app: FastAPI, state: DaemonState) -> None:
             "graph": snap["graph"],
             "today": today_block(state),
         }
+
+    @app.get("/api/doctor")
+    def doctor(request: Request) -> dict[str, object]:
+        _require_auth(state, request)
+        return doctor_payload(state)
 
     @app.get("/api/emails")
     def emails(
